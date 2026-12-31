@@ -58,6 +58,8 @@ public:
                              SilKit::Services::Logging::ILoggerInternal& logger);
     ~AsioGenericRawByteStream() override;
 
+    auto MakeUdpSocket(asio::ip::address& remoteAddress) -> asio::ip::udp::socket;
+
 public: // IRawByteStream
     void SetListener(IRawByteStreamListener& listener) override;
     auto GetLocalEndpoint() const -> std::string override;

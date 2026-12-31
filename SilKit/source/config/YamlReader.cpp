@@ -459,6 +459,7 @@ void YamlReader::Read(SilKit::Config::Middleware& obj)
     OptionalRead(obj.tcpQuickAck, "TcpQuickAck");
     OptionalRead(obj.tcpReceiveBufferSize, "TcpReceiveBufferSize");
     OptionalRead(obj.tcpSendBufferSize, "TcpSendBufferSize");
+    OptionalRead(obj.enableUdp, "EnableUdp");
     OptionalRead(obj.enableDomainSockets, "EnableDomainSockets");
     OptionalRead(obj.acceptorUris, "AcceptorUris");
     OptionalRead(obj.registryAsFallbackProxy, "RegistryAsFallbackProxy");

@@ -163,6 +163,10 @@ auto MakeCapabilitiesFromConfiguration(const SilKit::Config::ParticipantConfigur
 {
     SilKit::Core::VAsioCapabilities capabilities;
 
+    if (participantConfiguration.middleware.enableUdp)
+    {
+        capabilities.AddCapability(SilKit::Core::Capabilities::UdpData);
+    }
     capabilities.AddCapability(SilKit::Core::Capabilities::AutonomousSynchronous);
 
     if (participantConfiguration.middleware.registryAsFallbackProxy)
@@ -265,6 +269,10 @@ VAsioConnection::VAsioConnection(IParticipantInternal* participant, IMetricsMana
     , _metricsManager{metricsManager}
     , _participant{participant}
 {
+    if (_config.middleware.enableUdp)
+    {
+        _config.middleware.enableDomainSockets = false;
+    }
 }
 
 VAsioConnection::~VAsioConnection()
@@ -1517,6 +1525,8 @@ void VAsioConnection::OnSocketData(IVAsioPeer* from, SerializedMessage& buffer)
     auto messageKind = buffer.GetMessageKind();
     switch (messageKind)
     {
+    case VAsioMsgKind::UdpPort: // handled by the direct peer
+        return;
     case VAsioMsgKind::Invalid:
         _logger->MakeMessage(Log::Level::Warn, TopicOf(*this))
             .SetMessage("Received message with VAsioMsgKind::Invalid")
@@ -2064,12 +2074,14 @@ auto VAsioConnection::MakeVAsioPeer(std::unique_ptr<IRawByteStream> stream) -> s
     if (_config.experimental.metrics.sinks.empty())
     {
         return std::make_unique<VAsioPeer>(this, _ioContext.get(), std::move(stream), _logger,
-                                           std::make_unique<VSilKit::NoMetrics>(), &_receiveBlobPool);
+                                           std::make_unique<VSilKit::NoMetrics>(), &_receiveBlobPool,
+                                           _config.middleware.enableUdp);
     }
     else
     {
         return std::make_unique<VAsioPeer>(this, _ioContext.get(), std::move(stream), _logger,
-                                           std::make_unique<VSilKit::PeerMetrics>(), &_receiveBlobPool);
+                                           std::make_unique<VSilKit::PeerMetrics>(), &_receiveBlobPool,
+                                           _config.middleware.enableUdp);
     }
 }
 

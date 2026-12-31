@@ -110,6 +110,10 @@ template <class MsgT>
 void VAsioReceiver<MsgT>::ReceiveRawMsg(IVAsioPeer* /*from*/, const ServiceDescriptor& descriptor,
                                         SerializedMessage& buffer)
 {
+    if (buffer.IsDatagramPayloadMessage() && !IsDatagramPayload<MsgT>::value)
+    {
+        return; // A datagram cannot address a control service.
+    }
     MsgT msg = buffer.Deserialize<MsgT>();
 
     Services::TraceRx(_logger, this, msg, descriptor);

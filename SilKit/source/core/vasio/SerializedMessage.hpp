@@ -3,6 +3,8 @@
 // SPDX-License-Identifier: MIT
 
 #pragma once
+#include <tuple>
+#include <type_traits>
 #include "core/vasio/VAsioMsgKind.hpp"
 #include "core/vasio/VAsioDatatypes.hpp"
 #include "core/vasio/SerializedMessageTraits.hpp"
@@ -34,6 +36,30 @@ auto AdlDeserialize(Args&&... args) -> decltype(auto)
 {
     return Deserialize(std::forward<Args>(args)...);
 }
+
+// Keep discovery, orchestration, logging and middleware traffic on the stream.
+using DatagramPayloads = std::tuple<
+        Services::PubSub::WireDataMessageEvent, Services::Rpc::FunctionCall, Services::Rpc::FunctionCallResponse,
+        Services::Can::WireCanFrameEvent, Services::Can::CanFrameTransmitEvent, Services::Can::CanControllerStatus,
+        Services::Can::CanConfigureBaudrate, Services::Can::CanSetControllerMode,
+        Services::Ethernet::WireEthernetFrameEvent, Services::Ethernet::EthernetFrameTransmitEvent,
+        Services::Ethernet::EthernetStatus, Services::Ethernet::EthernetSetMode, Services::Lin::LinSendFrameRequest,
+        Services::Lin::LinSendFrameHeaderRequest, Services::Lin::LinTransmission, Services::Lin::LinWakeupPulse,
+        Services::Lin::WireLinControllerConfig, Services::Lin::LinControllerStatusUpdate,
+        Services::Lin::LinFrameResponseUpdate, Services::Flexray::WireFlexrayFrameEvent,
+        Services::Flexray::WireFlexrayFrameTransmitEvent, Services::Flexray::FlexraySymbolEvent,
+        Services::Flexray::FlexraySymbolTransmitEvent, Services::Flexray::FlexrayCycleStartEvent,
+        Services::Flexray::FlexrayHostCommand, Services::Flexray::FlexrayControllerConfig,
+        Services::Flexray::FlexrayTxBufferConfigUpdate, Services::Flexray::WireFlexrayTxBufferUpdate,
+        Services::Flexray::FlexrayPocStatusEvent>;
+
+template <typename T, typename Tuple = DatagramPayloads>
+struct IsDatagramPayload;
+
+template <typename T, typename... Types>
+struct IsDatagramPayload<T, std::tuple<Types...>> : std::bool_constant<(std::is_same_v<T, Types> || ...)>
+{
+};
 
 // A serialized message used as binary wire format for the VAsio transport.
 class SerializedMessage
@@ -81,6 +107,18 @@ public: // Receiving a SerializedMessage: from binary blob to SilKitMessage<T>
         return _buffer.PeekData().size();
     }
 
+    bool IsDatagramPayloadMessage() const
+    {
+        return _datagramPayload;
+    }
+
+    static auto FromDatagram(std::vector<uint8_t> blob) -> SerializedMessage
+    {
+        SerializedMessage msg{std::move(blob)};
+        msg._datagramPayload = true;
+        return msg;
+    }
+
     auto GetHeaderSize() const -> size_t
     {
         return _headerSize;
@@ -96,6 +134,7 @@ private:
     void ReadNetworkHeaders();
     // Recorded from the write positions in WriteNetworkHeaders(), so they cannot drift from the
     // layout. Only meaningful for messages that carry a remote index (see IsMwOrSim).
+    bool _datagramPayload{false};
     size_t _headerSize{0};
     size_t _remoteIndexOffset{0};
     // network headers, some members are optional depending on messageKind
@@ -151,6 +190,7 @@ SerializedMessage::SerializedMessage(const MessageT& message, EndpointAddress en
 {
     _buffer.IncreaseCapacity(SerializedSizeHint<MessageT>::Of(message));
 
+    _datagramPayload = IsDatagramPayload<MessageT>::value;
     _remoteIndex = remoteIndex;
     _endpointAddress = endpointAddress;
     _messageKind = messageKind<MessageT>();

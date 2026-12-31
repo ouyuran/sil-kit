@@ -33,6 +33,11 @@ public:
     //! The whole serialized message, network header included.
     auto Blob() const -> Util::Span<const uint8_t>;
 
+    bool IsDatagramPayloadMessage() const
+    {
+        return _datagramPayload;
+    }
+
     auto HeaderSize() const -> size_t;
     auto RemoteIndexOffset() const -> size_t;
     auto TotalSize() const -> size_t;
@@ -41,6 +46,7 @@ public:
 private:
     Util::SharedSpan<uint8_t> _blob;
     Util::SharedSpan<uint8_t> _body;
+    bool _datagramPayload{false};
     size_t _headerSize{0};
     size_t _remoteIndexOffset{0};
     MessageAggregationKind _aggregationKind{MessageAggregationKind::Other};
@@ -56,6 +62,7 @@ SharedSerializedMessage::SharedSerializedMessage(const MessageT& message, Endpoi
     // The remote index is patched per peer, so serialize with a placeholder.
     SerializedMessage serialized{message, endpointAddress, EndpointId{0}};
 
+    _datagramPayload = serialized.IsDatagramPayloadMessage();
     _headerSize = serialized.GetHeaderSize();
     _remoteIndexOffset = serialized.GetRemoteIndexOffset();
     _aggregationKind = serialized.GetAggregationKind();

@@ -15,6 +15,7 @@
 #include "core/vasio/PeerMetrics.hpp"
 #include "core/vasio/ReceiveBlobPool.hpp"
 #include "core/vasio/SharedSerializedMessage.hpp"
+#include "core/vasio/io/impl/AsioGenericRawByteStream.hpp"
 #include "core/vasio/io/mock/MockIoContext.hpp"
 #include "core/vasio/io/mock/MockRawByteStream.hpp"
 #include "core/vasio/io/mock/MockTimer.hpp"
@@ -85,7 +86,7 @@ struct TestPeerListener : IVAsioPeerListener
 class PeerUnderTest
 {
 public:
-    explicit PeerUnderTest(bool useReceiveBlobPool = true)
+    explicit PeerUnderTest(bool useReceiveBlobPool = true, bool enableUdp = false)
         : _pool{useReceiveBlobPool}
     {
         ON_CALL(_ioContext, Dispatch(_)).WillByDefault([](std::function<void()> function) { function(); });
@@ -107,7 +108,7 @@ public:
         });
 
         _peer = std::make_unique<VAsioPeer>(&_listener, &_ioContext, std::move(stream), &_logger,
-                                            std::make_unique<VSilKit::NoMetrics>(), &_pool);
+                                            std::make_unique<VSilKit::NoMetrics>(), &_pool, enableUdp);
     }
 
     auto Peer() -> VAsioPeer&
@@ -221,6 +222,90 @@ private:
 // ================================================================================
 //  Sending
 // ================================================================================
+
+TEST(Test_VAsioPeer, udp_preserves_stream_for_legacy_peers)
+{
+    PeerUnderTest p{true, true};
+    p.Peer().SetInfo(VAsioPeerInfo{});
+    const auto event = MakeEvent(64, 3);
+    p.Peer().SendSilKitMsg(SerializedMessage{event, From, 42});
+    EXPECT_EQ(p.DrainWrites(), Reference(event, 42));
+}
+
+TEST(Test_VAsioPeer, udp_negotiates_both_directions_and_keeps_control_on_the_stream)
+{
+    using Tcp = asio::ip::tcp;
+    auto io = std::make_shared<asio::io_context>();
+    Tcp::acceptor acceptor{*io, {asio::ip::address_v4::loopback(), 0}};
+    Tcp::socket client{*io};
+    client.connect(acceptor.local_endpoint());
+    auto server = acceptor.accept();
+
+    NiceMock<VSilKit::MockIoContext> context;
+    ON_CALL(context, Dispatch(_)).WillByDefault([](std::function<void()> f) { f(); });
+    ON_CALL(context, MakeTimer()).WillByDefault([]() -> std::unique_ptr<VSilKit::ITimer> {
+        return std::make_unique<NiceMock<VSilKit::MockTimer>>();
+    });
+    ReceiveBlobPool pool{true};
+    NiceMock<SilKit::Services::Logging::MockLogger> logger;
+    TestPeerListener listener;
+    auto makePeer = [&](Tcp::socket socket) {
+        auto stream = std::make_unique<VSilKit::AsioGenericRawByteStream>(
+            VSilKit::AsioGenericRawByteStreamOptions{}, io, std::move(socket), logger);
+        return std::make_unique<VAsioPeer>(&listener, &context, std::move(stream), &logger,
+                                           std::make_unique<VSilKit::NoMetrics>(), &pool, true);
+    };
+    auto a = makePeer(std::move(client));
+    auto b = makePeer(std::move(server));
+    a->StartAsyncRead();
+    b->StartAsyncRead();
+    VAsioPeerInfo info{};
+    info.capabilities = R"([{"name":"udp-data-v1"}])";
+    a->SetInfo(info);
+    io->run_for(std::chrono::milliseconds{50}); // port arrives before the announcement
+    b->SetInfo(info);
+    io->run_for(std::chrono::milliseconds{50});
+
+    SilKit::Services::Flexray::WireFlexrayFrameEvent flexray{};
+    flexray.channel = SilKit::Services::Flexray::FlexrayChannel::A;
+    flexray.frame.payload = MakePayload(254, 5);
+    std::vector<EndpointId> datagrams;
+    bool controlReceived = false;
+    listener.onData = [&](SerializedMessage& msg) {
+        if (msg.IsDatagramPayloadMessage())
+        {
+            datagrams.push_back(msg.GetRemoteIndex());
+            if (msg.GetRemoteIndex() == 8)
+            {
+                const auto frame = msg.Deserialize<decltype(flexray)>();
+                EXPECT_EQ(ToStdVector(frame.frame.payload.AsSpan()), MakePayload(254, 5));
+                return;
+            }
+            const auto event = msg.Deserialize<WireDataMessageEvent>();
+            EXPECT_EQ(ToStdVector(event.data.AsSpan()), MakePayload(1500, 42));
+        }
+        else
+        {
+            EXPECT_EQ(msg.GetMessageKind(), VAsioMsgKind::SubscriptionAnnouncement);
+            controlReceived = true;
+        }
+    };
+
+    a->EnableAggregation();
+    a->SendSilKitMsg(SerializedMessage{MakeEvent(1500, 42), From, 5});
+    b->SendSilKitMsg(SharedSerializedMessage{MakeEvent(1500, 42), From}, 6);
+    a->SendSilKitMsg(SerializedMessage{MakeEvent(65508, 1), From, 7});
+    a->SendSilKitMsg(SerializedMessage{flexray, From, 8});
+    b->SendSilKitMsg(SerializedMessage{VAsioMsgSubscriber{}});
+    io->run_for(std::chrono::milliseconds{200});
+    EXPECT_THAT(datagrams, testing::UnorderedElementsAre(5, 6, 8));
+    EXPECT_TRUE(controlReceived);
+
+    a->Shutdown();
+    b->Shutdown();
+    io->run_for(std::chrono::milliseconds{200});
+    EXPECT_TRUE(io->stopped());
+}
 
 TEST(Test_VAsioPeer, small_message_is_written_as_one_inline_buffer)
 {

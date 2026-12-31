@@ -12,6 +12,7 @@
 #include "core/vasio/io/util/TracingMacros.hpp"
 
 #include <algorithm>
+#include <cstring>
 #include <vector>
 
 #include <cassert>
@@ -74,6 +75,18 @@ AsioGenericRawByteStream::~AsioGenericRawByteStream()
     SILKIT_TRACE_METHOD_(_logger, "()");
 }
 
+
+auto AsioGenericRawByteStream::MakeUdpSocket(asio::ip::address& remoteAddress) -> asio::ip::udp::socket
+{
+    const auto address = [](const AsioSocket::endpoint_type& endpoint) {
+        asio::ip::tcp::endpoint tcp;
+        tcp.resize(endpoint.size());
+        std::memcpy(tcp.data(), endpoint.data(), endpoint.size());
+        return tcp.address();
+    };
+    remoteAddress = address(_socket.remote_endpoint());
+    return asio::ip::udp::socket{*_asioIoContext, {address(_socket.local_endpoint()), 0}};
+}
 
 void AsioGenericRawByteStream::SetListener(IRawByteStreamListener& listener)
 {

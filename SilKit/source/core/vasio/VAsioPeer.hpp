@@ -57,7 +57,7 @@ public:
     //! receiveBlobPool must outlive the peer and is only used on the io thread.
     VAsioPeer(IVAsioPeerListener* listener, IIoContext* ioContext, std::unique_ptr<IRawByteStream> stream,
               Services::Logging::ILoggerInternal* logger, std::unique_ptr<VSilKit::IPeerMetrics> metrics,
-              ReceiveBlobPool* receiveBlobPool);
+              ReceiveBlobPool* receiveBlobPool, bool enableUdp = false);
 
     ~VAsioPeer() override;
 
@@ -140,6 +140,13 @@ private:
     IVAsioPeerListener* _listener{nullptr};
     IIoContext* _ioContext{nullptr};
     std::unique_ptr<IRawByteStream> _socket;
+    class UdpChannel;
+    std::shared_ptr<UdpChannel> _udp;
+    bool _enableUdp;
+    bool _reportedUdp{false};
+    uint16_t _remoteUdpPort{0};
+    void ConnectUdp();
+    void ReceiveDatagram(std::vector<uint8_t> blob);
     VAsioPeerInfo _info;
     std::string _simulationName;
 
