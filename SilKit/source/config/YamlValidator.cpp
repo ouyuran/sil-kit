@@ -325,6 +325,7 @@ const std::set<std::string> schemaPaths_v1 = {
     "/Middleware/AcceptorUris",
     "/Middleware/ConnectAttempts",
     "/Middleware/ConnectTimeoutSeconds",
+    "/Middleware/EnableUdp",
     "/Middleware/EnableDomainSockets",
     "/Middleware/ExperimentalRemoteParticipantConnection",
     "/Middleware/RegistryAsFallbackProxy",

@@ -49,6 +49,7 @@ public:
     virtual ~IVAsioReceiver() = default;
     virtual auto GetDescriptor() const -> const VAsioMsgSubscriber& = 0;
     //! buffer is borrowed for the duration of the call, see IVAsioPeerListener::OnSocketData.
+    virtual auto Class() const -> MessageClass = 0;
     virtual void ReceiveRawMsg(IVAsioPeer* from, const ServiceDescriptor& descriptor, SerializedMessage& buffer) = 0;
 };
 
@@ -68,6 +69,7 @@ public:
     // ----------------------------------------
     // Public interface methods
     auto GetDescriptor() const -> const VAsioMsgSubscriber& override;
+    auto Class() const -> MessageClass override { return MessageClassOf<MsgT>; }
     void ReceiveRawMsg(IVAsioPeer* from, const ServiceDescriptor& descriptor, SerializedMessage& buffer) override;
     void SetServiceDescriptor(const ServiceDescriptor& serviceDescriptor) override
     {

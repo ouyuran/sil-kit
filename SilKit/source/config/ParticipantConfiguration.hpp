@@ -288,6 +288,7 @@ struct Middleware
     bool tcpNoDelay{
         true}; //!< Setting this option to true disables Nagle's algorithm on all TCP/IP sockets. Defaults to true for performance reasons.
     bool tcpQuickAck{false};        //!< Setting this Linux specific flag disables delayed TCP/IP acknowledgements.
+    bool enableUdp{false};
     bool enableDomainSockets{true}; //!< By default local domain socket is preferred to TCP/IP sockets.
     std::vector<std::string>
         acceptorUris{}; //!< Explicit list of endpoints this participant will accept connections on.

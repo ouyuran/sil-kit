@@ -90,6 +90,20 @@ Or a second ``CanReader`` that joins the running simulation, without virtual tim
 Build from the sources
 ~~~~~~~~~~~~~~~~~~~~~~
 
+From ``Demos/docker``, run these Bash commands with Docker Compose 2.23.1 or newer:
+
+.. code-block:: bash
+
+    ./test-local.sh tcp
+    ./test-local.sh udp
+
+Each command builds this checkout, checks all six receiving demos and removes the test
+containers. The UDP run also checks that each receiver logged an incoming UDP message.
+The registry and system controller keep their default transport.
+To leave the simulation running, use ``./test-local.sh udp up``, inspect it with
+``./test-local.sh udp logs can-reader`` and stop it with ``./test-local.sh udp down``.
+The same commands accept ``tcp``. FlexRay requires a separate network simulator.
+
 The ``source`` target of the Dockerfile builds |ProductName| from the repository instead of downloading a release package.
 Use it for unreleased changes, and on ``arm64``, for which there are no release packages.
 It needs a clone of the repository with its submodules, which Compose passes to the build as the ``silkit-source`` context:

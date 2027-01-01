@@ -31,6 +31,7 @@ struct CapabilityLiteral
 
 
 namespace Capabilities {
+const auto UdpData = CapabilityLiteral{"udp-data-v1"};
 const auto ProxyMessage = CapabilityLiteral{"proxy-message"};
 const auto AutonomousSynchronous = CapabilityLiteral{"autonomous-synchronous"};
 const auto RequestParticipantConnection = CapabilityLiteral{"request-participant-connection-v2"};

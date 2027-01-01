@@ -1,0 +1,36 @@
+# SPDX-FileCopyrightText: 2026 Vector Informatik GmbH
+#
+# SPDX-License-Identifier: MIT
+
+# Apply only to communication demos. Keep the registry and system controller
+# unchanged so this also exercises connections to stream-only participants.
+x-udp: &udp
+  configs: [udp-config]
+  entrypoint: ["/usr/bin/tini", "--", "sh", "-c", 'exec "$$@" --config /udp-config', "demo"]
+
+configs:
+  udp-config:
+    content: |
+      Middleware:
+        EnableUdp: true
+      Logging:
+        Sinks:
+          - Type: Stdout
+            Level: Info
+      Experimental:
+        TimeSynchronization:
+          AnimationFactor: 1.0
+
+services:
+  can-reader: *udp
+  can-writer: *udp
+  ethernet-reader: *udp
+  ethernet-writer: *udp
+  lin-master: *udp
+  lin-slave: *udp
+  lin-master-dynamic: *udp
+  lin-slave-dynamic: *udp
+  publisher: *udp
+  subscriber: *udp
+  rpc-server: *udp
+  rpc-client: *udp

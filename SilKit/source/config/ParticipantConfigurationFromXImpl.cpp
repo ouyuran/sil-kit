@@ -43,6 +43,7 @@ struct MiddlewareCache
     std::optional<int> tcpSendBufferSize;
     std::optional<bool> tcpNoDelay;
     std::optional<bool> tcpQuickAck;
+    std::optional<bool> enableUdp;
     std::optional<bool> enableDomainSockets;
     std::optional<bool> registryAsFallbackProxy;
     std::optional<bool> experimentalRemoteParticipantConnection;
@@ -275,6 +276,7 @@ void Cache(const Middleware& root, MiddlewareCache& cache)
                     cache.tcpReceiveBufferSize);
     CacheNonDefault(defaultObject.tcpSendBufferSize, root.tcpSendBufferSize, "Middleware.TcpSendBufferSize",
                     cache.tcpSendBufferSize);
+    CacheNonDefault(defaultObject.enableUdp, root.enableUdp, "Middleware.EnableUdp", cache.enableUdp);
     CacheNonDefault(defaultObject.enableDomainSockets, root.enableDomainSockets, "Middleware.EnableDomainSockets",
                     cache.enableDomainSockets);
     CacheNonDefault(defaultObject.registryAsFallbackProxy, root.registryAsFallbackProxy,
@@ -501,6 +503,7 @@ void MergeMiddleware(const MiddlewareCache& cache, Middleware& middleware)
     MergeCacheField(cache.tcpQuickAck, middleware.tcpQuickAck);
     MergeCacheField(cache.tcpSendBufferSize, middleware.tcpSendBufferSize);
     MergeCacheField(cache.tcpReceiveBufferSize, middleware.tcpReceiveBufferSize);
+    MergeCacheField(cache.enableUdp, middleware.enableUdp);
     MergeCacheField(cache.enableDomainSockets, middleware.enableDomainSockets);
     MergeCacheField(cache.registryUri, middleware.registryUri);
     MergeCacheField(cache.registryAsFallbackProxy, middleware.registryAsFallbackProxy);

@@ -1,5 +1,10 @@
 # [5.0.10] - UNRELEASED
 
+## Added
+
+- `Middleware.EnableUdp` optionally sends simulation data over best-effort UDP between compatible peers.
+  Control messages still use TCP. Run `Demos/docker/test-local.sh udp` to test the local build.
+
 ## Fixed
 
 - `sil-kit-registry` exits with an error (exit code `-3`) if it cannot listen on its TCP port, e.g., because another

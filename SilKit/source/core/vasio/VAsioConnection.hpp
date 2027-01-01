@@ -216,7 +216,7 @@ public:
     bool ParticipantHasCapability(const std::string& participantName, const std::string& capability) const;
 
 public: // IVAsioPeerListener
-    void OnSocketData(IVAsioPeer* from, SerializedMessage& buffer) override;
+    void OnSocketData(IVAsioPeer* from, SerializedMessage& buffer, ReceiveChannel channel = ReceiveChannel::Primary) override;
     void OnPeerShutdown(IVAsioPeer* peer) override;
 
 private: // data types
@@ -228,32 +228,22 @@ private: // data types
 
     using ParticipantAnnouncementReceiver = std::function<void(IVAsioPeer* peer, ParticipantAnnouncement)>;
 
-    using SilKitMessageTypes = std::tuple<
+    using SilKitMessageTypes = decltype(std::tuple_cat(
+        std::declval<std::tuple<
         Services::Logging::LogMsg, Services::Orchestration::NextSimTask, Services::Orchestration::SystemCommand,
-        Services::Orchestration::ParticipantStatus, Services::Orchestration::WorkflowConfiguration,
-        Services::PubSub::WireDataMessageEvent, Services::Rpc::FunctionCall, Services::Rpc::FunctionCallResponse,
-        Services::Can::WireCanFrameEvent, Services::Can::CanFrameTransmitEvent, Services::Can::CanControllerStatus,
-        Services::Can::CanConfigureBaudrate, Services::Can::CanSetControllerMode,
-        Services::Ethernet::WireEthernetFrameEvent, Services::Ethernet::EthernetFrameTransmitEvent,
-        Services::Ethernet::EthernetStatus, Services::Ethernet::EthernetSetMode, Services::Lin::LinSendFrameRequest,
-        Services::Lin::LinSendFrameHeaderRequest, Services::Lin::LinTransmission, Services::Lin::LinWakeupPulse,
-        Services::Lin::WireLinControllerConfig, Services::Lin::LinControllerStatusUpdate,
-        Services::Lin::LinFrameResponseUpdate, Services::Flexray::WireFlexrayFrameEvent,
-        Services::Flexray::WireFlexrayFrameTransmitEvent, Services::Flexray::FlexraySymbolEvent,
-        Services::Flexray::FlexraySymbolTransmitEvent, Services::Flexray::FlexrayCycleStartEvent,
-        Services::Flexray::FlexrayHostCommand, Services::Flexray::FlexrayControllerConfig,
-        Services::Flexray::FlexrayTxBufferConfigUpdate, Services::Flexray::WireFlexrayTxBufferUpdate,
-        Services::Flexray::FlexrayPocStatusEvent, Core::Discovery::ParticipantDiscoveryEvent,
+        Services::Orchestration::ParticipantStatus, Services::Orchestration::WorkflowConfiguration>>(),
+        std::declval<DataMessages>(),
+        std::declval<std::tuple<Core::Discovery::ParticipantDiscoveryEvent,
         Core::Discovery::ServiceDiscoveryEvent, Core::RequestReply::RequestReplyCall,
         Core::RequestReply::RequestReplyCallReturn, VSilKit::MetricsUpdate,
 
         // Private testing data types
-        Core::Tests::Version1::TestMessage, Core::Tests::Version2::TestMessage, Core::Tests::TestFrameEvent>;
+        Core::Tests::Version1::TestMessage, Core::Tests::Version2::TestMessage, Core::Tests::TestFrameEvent>>()));
 
 private:
     // ----------------------------------------
     // private methods
-    void ReceiveRawSilKitMessage(IVAsioPeer* from, SerializedMessage& buffer);
+    void ReceiveRawSilKitMessage(IVAsioPeer* from, SerializedMessage& buffer, ReceiveChannel channel = ReceiveChannel::Primary);
     void ReceiveSubscriptionAnnouncement(IVAsioPeer* from, SerializedMessage& buffer);
     void ReceiveSubscriptionAcknowledge(IVAsioPeer* from, SerializedMessage& buffer);
     void ReceiveRegistryMessage(IVAsioPeer* from, SerializedMessage& buffer);

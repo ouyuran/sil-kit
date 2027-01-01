@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: MIT
 
 #pragma once
+#include "core/vasio/MessageClass.hpp"
 #include "core/vasio/VAsioMsgKind.hpp"
 #include "core/vasio/VAsioDatatypes.hpp"
 #include "core/vasio/SerializedMessageTraits.hpp"
@@ -81,6 +82,11 @@ public: // Receiving a SerializedMessage: from binary blob to SilKitMessage<T>
         return _buffer.PeekData().size();
     }
 
+    auto GetMessageClass() const -> MessageClass
+    {
+        return _messageClass;
+    }
+
     auto GetHeaderSize() const -> size_t
     {
         return _headerSize;
@@ -96,6 +102,7 @@ private:
     void ReadNetworkHeaders();
     // Recorded from the write positions in WriteNetworkHeaders(), so they cannot drift from the
     // layout. Only meaningful for messages that carry a remote index (see IsMwOrSim).
+    MessageClass _messageClass{MessageClass::Control};
     size_t _headerSize{0};
     size_t _remoteIndexOffset{0};
     // network headers, some members are optional depending on messageKind
@@ -151,6 +158,7 @@ SerializedMessage::SerializedMessage(const MessageT& message, EndpointAddress en
 {
     _buffer.IncreaseCapacity(SerializedSizeHint<MessageT>::Of(message));
 
+    _messageClass = MessageClassOf<MessageT>;
     _remoteIndex = remoteIndex;
     _endpointAddress = endpointAddress;
     _messageKind = messageKind<MessageT>();

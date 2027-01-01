@@ -163,6 +163,10 @@ auto MakeCapabilitiesFromConfiguration(const SilKit::Config::ParticipantConfigur
 {
     SilKit::Core::VAsioCapabilities capabilities;
 
+    if (participantConfiguration.middleware.enableUdp)
+    {
+        capabilities.AddCapability(SilKit::Core::Capabilities::UdpData);
+    }
     capabilities.AddCapability(SilKit::Core::Capabilities::AutonomousSynchronous);
 
     if (participantConfiguration.middleware.registryAsFallbackProxy)
@@ -265,6 +269,10 @@ VAsioConnection::VAsioConnection(IParticipantInternal* participant, IMetricsMana
     , _metricsManager{metricsManager}
     , _participant{participant}
 {
+    if (_config.middleware.enableUdp)
+    {
+        _config.middleware.enableDomainSockets = false;
+    }
 }
 
 VAsioConnection::~VAsioConnection()
@@ -1512,11 +1520,17 @@ void VAsioConnection::EnableAggregation()
     _useAggregation = true;
 }
 
-void VAsioConnection::OnSocketData(IVAsioPeer* from, SerializedMessage& buffer)
+void VAsioConnection::OnSocketData(IVAsioPeer* from, SerializedMessage& buffer, ReceiveChannel channel)
 {
     auto messageKind = buffer.GetMessageKind();
+    if (channel == ReceiveChannel::DataOnly && !IsMwOrSim(messageKind))
+    {
+        return;
+    }
     switch (messageKind)
     {
+    case VAsioMsgKind::UdpPort: // handled by the direct peer
+        return;
     case VAsioMsgKind::Invalid:
         _logger->MakeMessage(Log::Level::Warn, TopicOf(*this))
             .SetMessage("Received message with VAsioMsgKind::Invalid")
@@ -1527,9 +1541,9 @@ void VAsioConnection::OnSocketData(IVAsioPeer* from, SerializedMessage& buffer)
     case VAsioMsgKind::SubscriptionAcknowledge:
         return ReceiveSubscriptionAcknowledge(from, buffer);
     case VAsioMsgKind::SilKitMwMsg:
-        return ReceiveRawSilKitMessage(from, buffer);
+        return ReceiveRawSilKitMessage(from, buffer, channel);
     case VAsioMsgKind::SilKitSimMsg:
-        return ReceiveRawSilKitMessage(from, buffer);
+        return ReceiveRawSilKitMessage(from, buffer, channel);
     case VAsioMsgKind::SilKitRegistryMessage:
         return ReceiveRegistryMessage(from, buffer);
     case VAsioMsgKind::SilKitProxyMessage:
@@ -1809,7 +1823,7 @@ bool VAsioConnection::TryAddRemoteSubscriber(IVAsioPeer* from, const VAsioMsgSub
     return wasAdded;
 }
 
-void VAsioConnection::ReceiveRawSilKitMessage(IVAsioPeer* from, SerializedMessage& buffer)
+void VAsioConnection::ReceiveRawSilKitMessage(IVAsioPeer* from, SerializedMessage& buffer, ReceiveChannel channel)
 {
     auto receiverIdx = static_cast<size_t>(buffer.GetRemoteIndex()); //ExtractEndpointId(buffer);
     if (receiverIdx >= _vasioReceivers.size())
@@ -1817,6 +1831,11 @@ void VAsioConnection::ReceiveRawSilKitMessage(IVAsioPeer* from, SerializedMessag
         _logger->MakeMessage(Log::Level::Warn, TopicOf(*this))
             .SetMessage("Ignoring RawSilKitMessage for unknown receiverIdx={}", receiverIdx)
             .Dispatch();
+        return;
+    }
+
+    if (channel == ReceiveChannel::DataOnly && _vasioReceivers[receiverIdx]->Class() != MessageClass::Data)
+    {
         return;
     }
 
@@ -2064,12 +2083,14 @@ auto VAsioConnection::MakeVAsioPeer(std::unique_ptr<IRawByteStream> stream) -> s
     if (_config.experimental.metrics.sinks.empty())
     {
         return std::make_unique<VAsioPeer>(this, _ioContext.get(), std::move(stream), _logger,
-                                           std::make_unique<VSilKit::NoMetrics>(), &_receiveBlobPool);
+                                           std::make_unique<VSilKit::NoMetrics>(), &_receiveBlobPool,
+                                           TransportOptions{_config.middleware.enableUdp});
     }
     else
     {
         return std::make_unique<VAsioPeer>(this, _ioContext.get(), std::move(stream), _logger,
-                                           std::make_unique<VSilKit::PeerMetrics>(), &_receiveBlobPool);
+                                           std::make_unique<VSilKit::PeerMetrics>(), &_receiveBlobPool,
+                                           TransportOptions{_config.middleware.enableUdp});
     }
 }
 

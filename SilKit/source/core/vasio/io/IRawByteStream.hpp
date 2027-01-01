@@ -6,6 +6,8 @@
 
 
 #include "util/Buffer.hpp"
+#include "IDatagramSocket.hpp"
+#include <memory>
 
 
 namespace VSilKit {
@@ -28,6 +30,9 @@ struct IRawByteStream
     virtual void AsyncReadSome(MutableBufferSequence bufferSequence) = 0;
 
     virtual void AsyncWriteSome(ConstBufferSequence bufferSequence) = 0;
+
+    // Non-IP streams cannot provide a companion datagram socket.
+    virtual auto OpenDatagramSocket() -> std::unique_ptr<IDatagramSocket> { return {}; }
 
     virtual void Shutdown() = 0;
 };

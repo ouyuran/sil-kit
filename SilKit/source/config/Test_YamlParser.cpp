@@ -290,12 +290,15 @@ TEST_F(Test_YamlParser, middleware_convert)
             "TcpSendBufferSize": 3456,
             "TcpReceiveBufferSize": 3456,
             "EnableDomainSockets": false,
+            "EnableUdp": true,
             "RegistryAsFallbackProxy": false
         }
     )");
     EXPECT_EQ(config.registryUri, "silkit://not-localhost:12345");
     EXPECT_EQ(config.connectAttempts, 9);
 
+    EXPECT_TRUE(config.enableUdp);
+    EXPECT_FALSE(Middleware{}.enableUdp);
     EXPECT_EQ(config.enableDomainSockets, false);
     EXPECT_EQ(config.tcpNoDelay, true);
     EXPECT_EQ(config.tcpQuickAck, true);

@@ -144,6 +144,7 @@ bool operator==(const Extensions& lhs, const Extensions& rhs)
 bool operator==(const Middleware& lhs, const Middleware& rhs)
 {
     return lhs.registryUri == rhs.registryUri && lhs.connectAttempts == rhs.connectAttempts
+           && lhs.enableUdp == rhs.enableUdp
            && lhs.enableDomainSockets == rhs.enableDomainSockets && lhs.tcpNoDelay == rhs.tcpNoDelay
            && lhs.tcpQuickAck == rhs.tcpQuickAck && lhs.tcpReceiveBufferSize == rhs.tcpReceiveBufferSize
            && lhs.tcpSendBufferSize == rhs.tcpSendBufferSize && lhs.acceptorUris == rhs.acceptorUris

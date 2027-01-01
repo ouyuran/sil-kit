@@ -15,6 +15,8 @@ void NoMetrics::RxPacket()
     // no op
 }
 
+void NoMetrics::TxDropped() {}
+
 void NoMetrics::TxPacket()
 {
     // no op
@@ -49,6 +51,7 @@ void PeerMetrics::InitializeMetrics(VSilKit::IMetricsManager* manager, SilKit::C
     auto&& simulationName = peer->GetSimulationName();
 
     _txBytes = manager->GetCounter({"Peer", simulationName, remoteParticipant, "tx_bytes", "[bytes]"});
+    _txDropped = manager->GetCounter({"Peer", simulationName, remoteParticipant, "tx_dropped", "[count]"});
     _txPackets = manager->GetCounter({"Peer", simulationName, remoteParticipant, "tx_packets", "[count]"});
     _txBandwidth = manager->GetStatistic({"Peer", simulationName, remoteParticipant, "tx_bandwidth", "[Bps]"});
 
@@ -67,6 +70,14 @@ void PeerMetrics::RxPacket()
         return;
     }
     _rxPackets->Add(1);
+}
+
+void PeerMetrics::TxDropped()
+{
+    if (_initialized)
+    {
+        _txDropped->Add(1);
+    }
 }
 
 void PeerMetrics::TxPacket()

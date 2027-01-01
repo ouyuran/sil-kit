@@ -547,6 +547,7 @@ void YamlWriter::Write(const SilKit::Config::Middleware& obj)
     NonDefaultWrite(obj.tcpQuickAck, "TcpQuickAck", defaultObj.tcpQuickAck);
     NonDefaultWrite(obj.tcpReceiveBufferSize, "TcpReceiveBufferSize", defaultObj.tcpReceiveBufferSize);
     NonDefaultWrite(obj.tcpSendBufferSize, "TcpSendBufferSize", defaultObj.tcpSendBufferSize);
+    NonDefaultWrite(obj.enableUdp, "EnableUdp", defaultObj.enableUdp);
     NonDefaultWrite(obj.enableDomainSockets, "EnableDomainSockets", defaultObj.enableDomainSockets);
     NonDefaultWrite(obj.acceptorUris, "AcceptorUris", defaultObj.acceptorUris);
     NonDefaultWrite(obj.registryAsFallbackProxy, "RegistryAsFallbackProxy", defaultObj.registryAsFallbackProxy);

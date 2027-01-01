@@ -86,6 +86,23 @@ running on 'localhost' listening on port 8500. These values can be changed via t
        This timeout applies to each attempt (TCP, Local-Domain) individually.
        |NormalOperationNotice|
 
+   * - EnableUdp
+     - Set this boolean to ``true`` on **both** participants to send CAN, Ethernet, LIN, FlexRay,
+       PubSub and RPC messages as individual UDP datagrams. The default is ``false``.
+       Enabling UDP disables local domain sockets. Discovery, subscriptions, time synchronization
+       and lifecycle management still use TCP. Connections to older or stream-only peers and
+       communication through the registry proxy retain stream transport.
+
+       Each direct peer pair exchanges ephemeral UDP ports over its TCP connection.
+       User data continues on the primary connection until both ports are known locally and
+       the receiving socket is armed. Once selected, UDP stays active even on send failure.
+       Allow bidirectional UDP between those addresses on a trusted network.
+       There is no delivery guarantee, ordering, retransmission or fallback on packet loss.
+       A blocked UDP path can therefore leave a simulation running without data.
+       The maximum serialized message is 65,507 bytes including the SIL Kit header.
+       Larger messages are dropped. IP fragmentation may occur below this limit.
+       Use the default transport for larger messages or when delivery is required.
+
    * - EnableDomainSockets
      - By default, a participant connects to, and listens for connections on a local domain socket (in addition to TCP).
        Setting this flag to ``false`` disables connection attempts and listening for connections on domain sockets.
