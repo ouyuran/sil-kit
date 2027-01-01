@@ -216,7 +216,7 @@ public:
     bool ParticipantHasCapability(const std::string& participantName, const std::string& capability) const;
 
 public: // IVAsioPeerListener
-    void OnSocketData(IVAsioPeer* from, SerializedMessage& buffer) override;
+    void OnSocketData(IVAsioPeer* from, SerializedMessage& buffer, ReceiveChannel channel = ReceiveChannel::Primary) override;
     void OnPeerShutdown(IVAsioPeer* peer) override;
 
 private: // data types
@@ -232,7 +232,7 @@ private: // data types
         std::declval<std::tuple<
         Services::Logging::LogMsg, Services::Orchestration::NextSimTask, Services::Orchestration::SystemCommand,
         Services::Orchestration::ParticipantStatus, Services::Orchestration::WorkflowConfiguration>>(),
-        std::declval<DatagramPayloads>(),
+        std::declval<DataMessages>(),
         std::declval<std::tuple<Core::Discovery::ParticipantDiscoveryEvent,
         Core::Discovery::ServiceDiscoveryEvent, Core::RequestReply::RequestReplyCall,
         Core::RequestReply::RequestReplyCallReturn, VSilKit::MetricsUpdate,
@@ -243,7 +243,7 @@ private: // data types
 private:
     // ----------------------------------------
     // private methods
-    void ReceiveRawSilKitMessage(IVAsioPeer* from, SerializedMessage& buffer);
+    void ReceiveRawSilKitMessage(IVAsioPeer* from, SerializedMessage& buffer, ReceiveChannel channel = ReceiveChannel::Primary);
     void ReceiveSubscriptionAnnouncement(IVAsioPeer* from, SerializedMessage& buffer);
     void ReceiveSubscriptionAcknowledge(IVAsioPeer* from, SerializedMessage& buffer);
     void ReceiveRegistryMessage(IVAsioPeer* from, SerializedMessage& buffer);

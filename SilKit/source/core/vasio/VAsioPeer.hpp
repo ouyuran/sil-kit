@@ -10,7 +10,7 @@
 #include <string>
 
 #include "core/vasio/IVAsioPeer.hpp"
-#include "core/vasio/IUdpTransport.hpp"
+#include "core/vasio/TransportNegotiator.hpp"
 #include "core/internal/EndpointAddress.hpp"
 #include "core/internal/MessageBuffer.hpp"
 #include "core/vasio/ReceiveBlobPool.hpp"
@@ -24,8 +24,6 @@
 
 namespace SilKit {
 namespace Core {
-
-class StreamTransport;
 
 class VAsioPeer : public IVAsioPeer
 {
@@ -42,7 +40,7 @@ public:
     //! receiveBlobPool must outlive the peer and is only used on the io thread.
     VAsioPeer(IVAsioPeerListener* listener, IIoContext* ioContext, std::unique_ptr<IRawByteStream> stream,
               Services::Logging::ILoggerInternal* logger, std::unique_ptr<VSilKit::IPeerMetrics> metrics,
-              ReceiveBlobPool* receiveBlobPool, bool enableUdp = false);
+              ReceiveBlobPool* receiveBlobPool, TransportOptions options = {});
 
     ~VAsioPeer() override;
 
@@ -78,11 +76,7 @@ public:
     void InitializeMetrics(VSilKit::IMetricsManager* manager) override;
 
 private:
-    auto TransportFor(bool isPayload) -> IDataTransport&;
-    void ConnectUdp();
-    void ReceiveStreamFrame(Util::SharedSpan<uint8_t> frame);
-    void ReceiveDatagram(std::vector<uint8_t> blob);
-    void DispatchMessage(SerializedMessage& message);
+    void Send(MessageClass type, TransportMessage message);
 
     ProtocolVersion _protocolVersion{};
     IVAsioPeerListener* _listener;
@@ -91,13 +85,8 @@ private:
     VAsioPeerInfo _info;
     std::string _simulationName;
     Core::ServiceDescriptor _serviceDescriptor;
-    std::atomic_bool _isShuttingDown{false};
-
-    std::unique_ptr<StreamTransport> _stream;
-    UdpTransportFactory _makeUdp;
-    std::shared_ptr<IUdpTransport> _udp;
-    bool _reportedUdp{false};
-    uint16_t _remoteUdpPort{0};
+    TransportNegotiator _transports;
+    bool _reportedDrop{false};
 };
 
 // ================================================================================

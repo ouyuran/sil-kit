@@ -94,6 +94,8 @@ running on 'localhost' listening on port 8500. These values can be changed via t
        communication through the registry proxy retain stream transport.
 
        Each direct peer pair exchanges ephemeral UDP ports over its TCP connection.
+       User data continues on the primary connection until both ports are known locally and
+       the receiving socket is armed. Once selected, UDP stays active even on send failure.
        Allow bidirectional UDP between those addresses on a trusted network.
        There is no delivery guarantee, ordering, retransmission or fallback on packet loss.
        A blocked UDP path can therefore leave a simulation running without data.

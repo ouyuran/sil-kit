@@ -17,6 +17,7 @@ class NoMetrics final : public IPeerMetrics
 public:
     void InitializeMetrics(VSilKit::IMetricsManager*, SilKit::Core::IVAsioPeer*) override;
     void RxPacket() override;
+    void TxDropped() override;
     void TxPacket() override;
     void RxBytes(size_t) override;
     void TxBytes(size_t) override;
@@ -30,6 +31,7 @@ class PeerMetrics final : public IPeerMetrics
 private:
     bool _initialized{false};
     VSilKit::ICounterMetric* _rxPackets{nullptr};
+    VSilKit::ICounterMetric* _txDropped{nullptr};
     VSilKit::ICounterMetric* _txPackets{nullptr};
     VSilKit::ICounterMetric* _rxBytes{nullptr};
     VSilKit::IStatisticMetric* _rxBandwidth{nullptr};
@@ -40,6 +42,7 @@ private:
 public:
     void InitializeMetrics(VSilKit::IMetricsManager* manager, SilKit::Core::IVAsioPeer* peer) override;
     void RxPacket() override;
+    void TxDropped() override;
     void TxPacket() override;
     void RxBytes(size_t numBytes) override;
     void TxBytes(size_t numBytes) override;

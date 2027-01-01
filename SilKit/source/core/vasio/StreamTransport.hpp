@@ -27,22 +27,19 @@ class StreamTransport final
     , private ITimerListener
 {
 public:
-    using FrameHandler = std::function<void(Util::SharedSpan<uint8_t>)>;
-
     //! Limits for gathering queued messages into one write. A single larger message is written alone.
     static constexpr size_t MaxItemsPerWrite{16};
     static constexpr size_t MaxBytesPerWrite{64 * 1024};
 
     StreamTransport(IIoContext& ioContext, std::unique_ptr<IRawByteStream> socket,
                     Services::Logging::ILoggerInternal& logger, VSilKit::IPeerMetrics& metrics,
-                    ReceiveBlobPool& pool, FrameHandler onFrame, std::function<void()> onShutdown);
+                    ReceiveBlobPool& pool, std::function<void()> onShutdown);
 
-    void Send(TransportMessage&& item, MessageAggregationKind aggregationKind) override;
-    void StartAsyncRead();
-    void Shutdown();
+    auto Send(TransportMessage&& item) -> SendResult override;
+    void StartReceive(FrameHandler receive) override;
+    void Shutdown() override;
+    auto GetEndpoints() const -> TransportEndpoints override;
     void EnableAggregation();
-    auto GetLocalAddress() const -> std::string;
-    auto GetRemoteAddress() const -> std::string;
 
 private:
     using SendItem = TransportMessage;
@@ -51,7 +48,7 @@ private:
     void WriteSomeAsync();
     void ReadSomeAsync();
     void DispatchBuffer();
-    void EnqueueSendItem(SendItem item);
+    auto EnqueueSendItem(SendItem item) -> SendResult;
     void BuildCurrentSendingBuffers();
     void Aggregate(const SendItem& item);
     void Flush();

@@ -199,10 +199,14 @@ name of a connected peer participant.
      - Remote endpoint addresses used for the connection to the peer participant.
    * - ``Peer/<simulationName>/<remoteParticipant>/tx_bytes/[bytes]``
      - ``COUNTER``
-     - Total number of transmitted bytes for the peer connection.
+     - Serialized bytes accepted by the local transport for this peer.
    * - ``Peer/<simulationName>/<remoteParticipant>/tx_packets/[count]``
      - ``COUNTER``
-     - Total number of transmitted packets for the peer connection.
+     - Messages accepted by the local transport, including queued stream writes. This does not confirm delivery.
+   * - ``Peer/<simulationName>/<remoteParticipant>/tx_dropped/[count]``
+     - ``COUNTER``
+     - Messages rejected locally, for example an oversized UDP message or a failed nonblocking send.
+       This excludes loss on the network and failures after a stream write was queued.
    * - ``Peer/<simulationName>/<remoteParticipant>/tx_bandwidth/[Bps]``
      - ``STATISTIC``
      - Statistics over transmitted payload sizes, labeled in bytes per second.

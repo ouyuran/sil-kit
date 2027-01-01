@@ -5,6 +5,7 @@
 #include "core/vasio/io/impl/AsioGenericRawByteStream.hpp"
 
 #include "core/vasio/io/impl/AsioFormatEndpoint.hpp"
+#include "core/vasio/io/impl/AsioDatagramSocket.hpp"
 #include "core/vasio/io/IIoContext.hpp"
 
 #include "core/vasio/io/util/Atomic.hpp"
@@ -76,13 +77,13 @@ AsioGenericRawByteStream::~AsioGenericRawByteStream()
 }
 
 
-auto AsioGenericRawByteStream::GetIpEndpoints() const -> std::optional<IpEndpoints>
+auto AsioGenericRawByteStream::OpenDatagramSocket() -> std::unique_ptr<IDatagramSocket>
 {
     const auto local = _socket.local_endpoint();
     const auto family = local.protocol().family();
     if (family != asio::ip::tcp::v4().family() && family != asio::ip::tcp::v6().family())
     {
-        return std::nullopt;
+        return {};
     }
     const auto address = [](const AsioSocket::endpoint_type& endpoint) {
         asio::ip::tcp::endpoint tcp;
@@ -90,7 +91,7 @@ auto AsioGenericRawByteStream::GetIpEndpoints() const -> std::optional<IpEndpoin
         std::memcpy(tcp.data(), endpoint.data(), endpoint.size());
         return tcp.address();
     };
-    return IpEndpoints{*_asioIoContext, address(local), address(_socket.remote_endpoint())};
+    return MakeAsioDatagramSocket(*_asioIoContext, address(local), address(_socket.remote_endpoint()));
 }
 
 void AsioGenericRawByteStream::SetListener(IRawByteStreamListener& listener)

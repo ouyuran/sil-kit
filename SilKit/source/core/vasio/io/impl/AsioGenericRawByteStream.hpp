@@ -14,7 +14,6 @@
 
 #include <memory>
 #include <mutex>
-#include <optional>
 
 #include "asio.hpp"
 
@@ -59,20 +58,13 @@ public:
                              SilKit::Services::Logging::ILoggerInternal& logger);
     ~AsioGenericRawByteStream() override;
 
-    struct IpEndpoints
-    {
-        asio::io_context& context;
-        asio::ip::address local;
-        asio::ip::address remote;
-    };
-    auto GetIpEndpoints() const -> std::optional<IpEndpoints>;
-
 public: // IRawByteStream
     void SetListener(IRawByteStreamListener& listener) override;
     auto GetLocalEndpoint() const -> std::string override;
     auto GetRemoteEndpoint() const -> std::string override;
     void AsyncReadSome(MutableBufferSequence bufferSequence) override;
     void AsyncWriteSome(ConstBufferSequence bufferSequence) override;
+    auto OpenDatagramSocket() -> std::unique_ptr<IDatagramSocket> override;
     void Shutdown() override;
 
 private:

@@ -33,7 +33,13 @@ add_library(O_SilKit_Core_VAsio OBJECT
     TransportMessage.cpp
     StreamTransport.hpp
     StreamTransport.cpp
-    IUdpTransport.hpp
+    MessageClass.hpp
+    TransportNegotiator.hpp
+    TransportNegotiator.cpp
+    io/IDatagramSocket.hpp
+    io/impl/AsioDatagramSocket.hpp
+    io/impl/AsioDatagramSocket.cpp
+    UdpTransport.hpp
     UdpTransport.cpp
     VAsioPeer.hpp
     VAsioPeer.cpp

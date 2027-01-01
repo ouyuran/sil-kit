@@ -21,12 +21,11 @@ namespace Core {
 
 StreamTransport::StreamTransport(IIoContext& ioContext, std::unique_ptr<IRawByteStream> socket,
                                  Services::Logging::ILoggerInternal& logger, VSilKit::IPeerMetrics& metrics,
-                                 ReceiveBlobPool& pool, FrameHandler onFrame, std::function<void()> onShutdown)
+                                 ReceiveBlobPool& pool, std::function<void()> onShutdown)
     : _ioContext{ioContext}
     , _socket{std::move(socket)}
     , _logger{logger}
     , _peerMetrics{metrics}
-    , _onFrame{std::move(onFrame)}
     , _onShutdown{std::move(onShutdown)}
     , _msgBuffer{4096}
     , _receiveBlobPool{pool}
@@ -40,7 +39,10 @@ StreamTransport::StreamTransport(IIoContext& ioContext, std::unique_ptr<IRawByte
 
 void StreamTransport::Shutdown()
 {
-    _isShuttingDown = true;
+    if (_isShuttingDown.exchange(true))
+    {
+        return;
+    }
 
     {
         std::unique_lock<decltype(_sendingQueueMutex)> lock{_sendingQueueMutex};
@@ -52,18 +54,18 @@ void StreamTransport::Shutdown()
 }
 
 
-auto StreamTransport::GetRemoteAddress() const -> std::string
+auto StreamTransport::GetEndpoints() const -> TransportEndpoints
 {
-    return _socket->GetRemoteEndpoint();
+    return {_socket->GetLocalEndpoint(), _socket->GetRemoteEndpoint()};
 }
 
-auto StreamTransport::GetLocalAddress() const -> std::string
+auto StreamTransport::Send(TransportMessage&& item) -> SendResult
 {
-    return _socket->GetLocalEndpoint();
-}
-
-void StreamTransport::Send(TransportMessage&& item, MessageAggregationKind aggregationKind)
-{
+    if (_isShuttingDown)
+    {
+        return SendResult::Closed;
+    }
+    const auto aggregationKind = item.AggregationHint();
     if (_useAggregation && aggregationKind == MessageAggregationKind::UserDataMessage)
     {
         Aggregate(item);
@@ -80,25 +82,24 @@ void StreamTransport::Send(TransportMessage&& item, MessageAggregationKind aggre
         {
             Flush();
         }
-        EnqueueSendItem(std::move(item));
+        return EnqueueSendItem(std::move(item));
     }
+    return SendResult::Accepted;
 }
 
-void StreamTransport::EnqueueSendItem(SendItem item)
+auto StreamTransport::EnqueueSendItem(SendItem item) -> SendResult
 {
-    // Prevent sending when shutting down
-    if (!_isShuttingDown && _socket != nullptr)
     {
-        std::unique_lock<std::mutex> lock{_sendingQueueMutex};
-
+        std::lock_guard<std::mutex> lock{_sendingQueueMutex};
+        if (_isShuttingDown)
+        {
+            return SendResult::Closed;
+        }
         _sendingQueue.emplace_back(std::move(item));
-
         _peerMetrics.TxQueueSize(_sendingQueue.size());
-
-        lock.unlock();
-
-        _ioContext.Dispatch([this] { StartAsyncWrite(); });
     }
+    _ioContext.Dispatch([this] { StartAsyncWrite(); });
+    return SendResult::Accepted;
 }
 
 void StreamTransport::BuildCurrentSendingBuffers()
@@ -107,21 +108,11 @@ void StreamTransport::BuildCurrentSendingBuffers()
 
     for (const auto& item : _currentSendItems)
     {
-        if (item.inlineSize > 0)
+        for (const auto& part : item.Buffers())
         {
-            _currentSendingBuffers.emplace_back(item.inlineData.data(), item.inlineSize);
-        }
-
-        if (!item.ownedBody.empty())
-        {
-            _currentSendingBuffers.emplace_back(item.ownedBody.data(), item.ownedBody.size());
-        }
-        else
-        {
-            const auto body = item.sharedBody.AsSpan();
-            if (!body.empty())
+            if (part.GetSize())
             {
-                _currentSendingBuffers.emplace_back(body.data(), body.size());
+                _currentSendingBuffers.push_back(part);
             }
         }
     }
@@ -137,20 +128,13 @@ void StreamTransport::Aggregate(const SendItem& item)
         _initialTimerStarted = true;
     }
 
-    if (item.inlineSize > 0)
+    for (const auto& part : item.Buffers())
     {
-        _aggregatedMessages.insert(_aggregatedMessages.end(), item.inlineData.begin(),
-                                   item.inlineData.begin() + static_cast<std::ptrdiff_t>(item.inlineSize));
-    }
-
-    if (!item.ownedBody.empty())
-    {
-        _aggregatedMessages.insert(_aggregatedMessages.end(), item.ownedBody.begin(), item.ownedBody.end());
-    }
-    else
-    {
-        const auto body = item.sharedBody.AsSpan();
-        _aggregatedMessages.insert(_aggregatedMessages.end(), body.begin(), body.end());
+        if (part.GetSize())
+        {
+            const auto* data = static_cast<const uint8_t*>(part.GetData());
+            _aggregatedMessages.insert(_aggregatedMessages.end(), data, data + part.GetSize());
+        }
     }
 
     // ensure that the aggregation buffer does not exceed a certain size
@@ -207,8 +191,13 @@ void StreamTransport::WriteSomeAsync()
     _socket->AsyncWriteSome(ConstBufferSequence{_currentSendingBuffers.data(), _currentSendingBuffers.size()});
 }
 
-void StreamTransport::StartAsyncRead()
+void StreamTransport::StartReceive(FrameHandler receive)
 {
+    if (_isShuttingDown || _onFrame)
+    {
+        return;
+    }
+    _onFrame = std::move(receive);
     _currentMsgSize = 0u;
 
     ReadSomeAsync();

@@ -182,9 +182,9 @@ auto VAsioProxyPeer::GetServiceDescriptor() const -> const ServiceDescriptor&
 //  IVAsioPeerConnection
 // ================================================================================
 
-void VAsioProxyPeer::OnSocketData(IVAsioPeer* from, SerializedMessage& buffer)
+void VAsioProxyPeer::OnSocketData(IVAsioPeer* from, SerializedMessage& buffer, ReceiveChannel channel)
 {
-    _listener->OnSocketData(from, buffer);
+    _listener->OnSocketData(from, buffer, channel);
 }
 
 void VAsioProxyPeer::OnPeerShutdown(IVAsioPeer* peer)

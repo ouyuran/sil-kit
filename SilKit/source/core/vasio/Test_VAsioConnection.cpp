@@ -59,6 +59,7 @@ struct MockSilKitMessageReceiver
     : public IMessageReceiver<Tests::Version1::TestMessage>
     , public IMessageReceiver<Tests::Version2::TestMessage>
     , public IMessageReceiver<Tests::TestFrameEvent>
+    , public IMessageReceiver<SilKit::Services::Orchestration::NextSimTask>
     , public IServiceEndpoint
 {
     ServiceDescriptor _serviceDescriptor;
@@ -71,6 +72,8 @@ struct MockSilKitMessageReceiver
         ON_CALL(*this, GetServiceDescriptor()).WillByDefault(ReturnRef(_serviceDescriptor));
     }
     // IMessageReceiver<T>
+    MOCK_METHOD(void, ReceiveMsg, (const IServiceEndpoint*, const SilKit::Services::Orchestration::NextSimTask&),
+                (override));
     MOCK_METHOD(void, ReceiveMsg, (const SilKit::Core::IServiceEndpoint*, const Tests::Version1::TestMessage&),
                 (override));
     MOCK_METHOD(void, ReceiveMsg, (const SilKit::Core::IServiceEndpoint*, const Tests::Version2::TestMessage&),
@@ -174,6 +177,25 @@ protected:
 //////////////////////////////////////////////////////////////////////
 // Versioned initial handshake
 //////////////////////////////////////////////////////////////////////
+
+TEST_F(Test_VAsioConnection, data_channel_rejects_control_frames_and_control_receivers)
+{
+    ParticipantAnnouncement announcement{};
+    announcement.messageHeader.versionHigh = 1;
+    SerializedMessage handshake{announcement};
+    EXPECT_CALL(_from, SendSilKitMsg(testing::Matcher<SerializedMessage>(_))).Times(0);
+    _connection.OnSocketData(&_from, handshake, ReceiveChannel::DataOnly);
+
+    using Control = SilKit::Services::Orchestration::NextSimTask;
+    MockSilKitMessageReceiver receiver;
+    RegisterSilKitMsgReceiver<Control, MockSilKitMessageReceiver>(&receiver);
+    EXPECT_CALL(receiver, ReceiveMsg(_, testing::A<const Control&>())).Times(0);
+    SerializedMessage control{Control{}, EndpointAddress{1234, 1}, EndpointId{0}};
+    _connection.OnSocketData(&_from, control, ReceiveChannel::DataOnly);
+    testing::Mock::VerifyAndClearExpectations(&receiver);
+    EXPECT_CALL(receiver, ReceiveMsg(_, testing::A<const Control&>())).Times(1);
+    _connection.OnSocketData(&_from, control, ReceiveChannel::Primary);
+}
 
 TEST_F(Test_VAsioConnection, unsupported_version_connect)
 {

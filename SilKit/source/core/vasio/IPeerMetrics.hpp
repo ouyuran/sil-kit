@@ -16,6 +16,7 @@ struct IPeerMetrics
     virtual ~IPeerMetrics() = default;
     virtual void InitializeMetrics(VSilKit::IMetricsManager* manager, SilKit::Core::IVAsioPeer* peer) = 0;
     virtual void RxPacket() = 0;
+    virtual void TxDropped() = 0;
     virtual void TxPacket() = 0;
     virtual void RxBytes(size_t) = 0;
     virtual void TxBytes(size_t) = 0;
