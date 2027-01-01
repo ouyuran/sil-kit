@@ -3,6 +3,7 @@
 // SPDX-License-Identifier: MIT
 
 #include "core/vasio/VAsioPeer.hpp"
+#include "core/vasio/StreamTransport.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -222,6 +223,51 @@ private:
 // ================================================================================
 //  Sending
 // ================================================================================
+
+TEST(Test_VAsioPeer, stream_transport_frames_split_reads_without_a_peer)
+{
+    NiceMock<VSilKit::MockIoContext> context;
+    ON_CALL(context, MakeTimer()).WillByDefault([]() -> std::unique_ptr<VSilKit::ITimer> {
+        return std::make_unique<NiceMock<VSilKit::MockTimer>>();
+    });
+    auto socket = std::make_unique<NiceMock<VSilKit::MockRawByteStream>>();
+    auto* raw = socket.get();
+    IRawByteStreamListener* listener = nullptr;
+    ON_CALL(*raw, SetListener(_)).WillByDefault([&](IRawByteStreamListener& l) { listener = &l; });
+    uint8_t* target = nullptr;
+    size_t capacity = 0;
+    ON_CALL(*raw, AsyncReadSome(_)).WillByDefault([&](VSilKit::MutableBufferSequence buffers) {
+        target = static_cast<uint8_t*>(buffers[0].GetData());
+        capacity = buffers[0].GetSize();
+    });
+
+    NiceMock<SilKit::Services::Logging::MockLogger> logger;
+    VSilKit::NoMetrics metrics;
+    ReceiveBlobPool pool{true};
+    std::vector<std::vector<uint8_t>> frames;
+    bool stopped = false;
+    StreamTransport transport{context, std::move(socket), logger, metrics, pool,
+                              [&](SilKit::Util::SharedSpan<uint8_t> frame) {
+                                  frames.push_back(ToStdVector(frame.AsSpan()));
+                              },
+                              [&] { stopped = true; }};
+    transport.StartAsyncRead();
+    ASSERT_NE(listener, nullptr);
+    const auto first = Reference(MakeEvent(42, 1), 3);
+    const auto second = Reference(MakeEvent(8, 2), 4);
+    const auto bytes = Concat({first, second});
+    ASSERT_GE(capacity, 2u);
+    std::memcpy(target, bytes.data(), 2);
+    listener->OnAsyncReadSomeDone(*raw, 2);
+    EXPECT_TRUE(frames.empty());
+    ASSERT_GE(capacity, bytes.size() - 2);
+    std::memcpy(target, bytes.data() + 2, bytes.size() - 2);
+    listener->OnAsyncReadSomeDone(*raw, bytes.size() - 2);
+    EXPECT_THAT(frames, testing::ElementsAre(first, second));
+    transport.Shutdown();
+    listener->OnShutdown(*raw);
+    EXPECT_TRUE(stopped);
+}
 
 TEST(Test_VAsioPeer, udp_preserves_stream_for_legacy_peers)
 {
@@ -494,7 +540,7 @@ TEST(Test_VAsioPeer, gathering_is_limited_by_the_number_of_items)
     PeerUnderTest p;
     std::vector<uint8_t> expected;
 
-    for (size_t i = 0; i < 1 + 2 * VAsioPeer::MaxItemsPerWrite; ++i)
+    for (size_t i = 0; i < 1 + 2 * StreamTransport::MaxItemsPerWrite; ++i)
     {
         const auto event = MakeEvent(3, static_cast<uint8_t>(i));
         p.Peer().SendSilKitMsg(SerializedMessage{event, From, EndpointId{i}});
@@ -512,7 +558,7 @@ TEST(Test_VAsioPeer, gathering_stops_before_the_byte_limit_is_exceeded)
     PeerUnderTest p;
     const auto inFlight = MakeEvent(3, 24);
     const auto small = MakeEvent(3, 25);
-    const auto large = MakeEvent(VAsioPeer::MaxBytesPerWrite, 26);
+    const auto large = MakeEvent(StreamTransport::MaxBytesPerWrite, 26);
     const auto last = MakeEvent(3, 27);
 
     p.Peer().SendSilKitMsg(SerializedMessage{inFlight, From, EndpointId{1}});

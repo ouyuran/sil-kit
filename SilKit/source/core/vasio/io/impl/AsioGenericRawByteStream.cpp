@@ -76,16 +76,21 @@ AsioGenericRawByteStream::~AsioGenericRawByteStream()
 }
 
 
-auto AsioGenericRawByteStream::MakeUdpSocket(asio::ip::address& remoteAddress) -> asio::ip::udp::socket
+auto AsioGenericRawByteStream::GetIpEndpoints() const -> std::optional<IpEndpoints>
 {
+    const auto local = _socket.local_endpoint();
+    const auto family = local.protocol().family();
+    if (family != asio::ip::tcp::v4().family() && family != asio::ip::tcp::v6().family())
+    {
+        return std::nullopt;
+    }
     const auto address = [](const AsioSocket::endpoint_type& endpoint) {
         asio::ip::tcp::endpoint tcp;
         tcp.resize(endpoint.size());
         std::memcpy(tcp.data(), endpoint.data(), endpoint.size());
         return tcp.address();
     };
-    remoteAddress = address(_socket.remote_endpoint());
-    return asio::ip::udp::socket{*_asioIoContext, {address(_socket.local_endpoint()), 0}};
+    return IpEndpoints{*_asioIoContext, address(local), address(_socket.remote_endpoint())};
 }
 
 void AsioGenericRawByteStream::SetListener(IRawByteStreamListener& listener)

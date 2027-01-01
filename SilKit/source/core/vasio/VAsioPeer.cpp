@@ -4,17 +4,12 @@
 
 #include "core/vasio/VAsioPeer.hpp"
 
-#include <array>
+#include "core/vasio/StreamTransport.hpp"
 #include <cstring>
-#include <iomanip>
-#include <sstream>
-#include <thread>
 
 #include "services/logging/LoggerMessage.hpp"
 #include "core/vasio/VAsioMsgKind.hpp"
 #include "core/vasio/VAsioConnection.hpp"
-#include "util/Uri.hpp"
-#include "util/Assert.hpp"
 
 #include "core/vasio/io/util/TracingMacros.hpp"
 
@@ -25,8 +20,6 @@
 #define SILKIT_TRACE_METHOD_(...)
 #endif
 
-
-using namespace std::chrono_literals;
 
 
 namespace SilKit {
@@ -56,12 +49,9 @@ void VAsioPeer::ReceiveDatagram(std::vector<uint8_t> blob)
     }
 
     auto message = SerializedMessage::FromDatagram(std::move(blob));
-    message.SetProtocolVersion(GetProtocolVersion());
-    _peerMetrics->RxBytes(size);
-    _peerMetrics->RxPacket();
     try
     {
-        _listener->OnSocketData(this, message);
+        DispatchMessage(message);
     }
     catch (const end_of_buffer&)
     {
@@ -80,19 +70,39 @@ VAsioPeer::VAsioPeer(IVAsioPeerListener* listener, IIoContext* ioContext, std::u
                      Services::Logging::ILoggerInternal* logger, std::unique_ptr<VSilKit::IPeerMetrics> peerMetrics,
                      ReceiveBlobPool* receiveBlobPool, bool enableUdp)
     : _listener{listener}
-    , _ioContext{ioContext}
-    , _socket{std::move(stream)}
-    , _enableUdp{enableUdp}
     , _logger{logger}
-    , _msgBuffer{4096}
-    , _receiveBlobPool{receiveBlobPool}
     , _peerMetrics{std::move(peerMetrics)}
 {
-    _socket->SetListener(*this);
+    if (enableUdp)
+    {
+        _makeUdp = MakeUdpTransportFactory(*stream, *logger);
+    }
+    _stream = std::make_unique<StreamTransport>(
+        *ioContext, std::move(stream), *logger, *_peerMetrics, *receiveBlobPool,
+        [this](Util::SharedSpan<uint8_t> frame) { ReceiveStreamFrame(std::move(frame)); },
+        [this] { _listener->OnPeerShutdown(this); });
+}
 
-    // set up timer (guarantees working communication in case of message aggregation)
-    _flushTimer = _ioContext->MakeTimer();
-    _flushTimer->SetListener(*this);
+void VAsioPeer::ReceiveStreamFrame(Util::SharedSpan<uint8_t> frame)
+{
+    constexpr auto portOffset = sizeof(uint32_t) + sizeof(VAsioMsgKind);
+    if (_makeUdp && !_remoteUdpPort && frame.size() == portOffset + sizeof(uint16_t)
+        && frame.AsSpan().data()[sizeof(uint32_t)] == static_cast<uint8_t>(VAsioMsgKind::UdpPort))
+    {
+        std::memcpy(&_remoteUdpPort, frame.AsSpan().data() + portOffset, sizeof(_remoteUdpPort));
+        ConnectUdp();
+        return;
+    }
+    SerializedMessage message{std::move(frame)};
+    DispatchMessage(message);
+}
+
+void VAsioPeer::DispatchMessage(SerializedMessage& message)
+{
+    message.SetProtocolVersion(GetProtocolVersion());
+    _peerMetrics->RxBytes(message.GetStorageSize());
+    _peerMetrics->RxPacket();
+    _listener->OnSocketData(this, message);
 }
 
 VAsioPeer::~VAsioPeer()
@@ -104,17 +114,9 @@ VAsioPeer::~VAsioPeer()
 void VAsioPeer::Shutdown()
 {
     _isShuttingDown = true;
-    _udp.reset(); // Cancel the pending receive before the IO worker drains.
-
-    {
-        std::unique_lock<decltype(_sendingQueueMutex)> lock{_sendingQueueMutex};
-        _sendingQueue.clear();
-    }
-
-    _socket->Shutdown();
-    _flushTimer->Shutdown();
+    _udp.reset();
+    _stream->Shutdown();
 }
-
 
 auto VAsioPeer::GetInfo() const -> const VAsioPeerInfo&
 {
@@ -124,10 +126,9 @@ auto VAsioPeer::GetInfo() const -> const VAsioPeerInfo&
 void VAsioPeer::SetInfo(VAsioPeerInfo peerInfo)
 {
     _info = std::move(peerInfo);
-    if (_enableUdp && !_udp && VAsioCapabilities{_info.capabilities}.HasCapability(Capabilities::UdpData)
-        && GetRemoteAddress().rfind("tcp://", 0) == 0)
+    if (_makeUdp && !_udp && VAsioCapabilities{_info.capabilities}.HasCapability(Capabilities::UdpData))
     {
-        _udp = MakeUdpTransport(*_socket, *_logger, [this](std::vector<uint8_t> blob) {
+        _udp = _makeUdp([this](std::vector<uint8_t> blob) {
             ReceiveDatagram(std::move(blob));
         });
         const auto port = _udp->Port();
@@ -137,7 +138,7 @@ void VAsioPeer::SetInfo(VAsioPeerInfo peerInfo)
         std::memcpy(frame.data(), &size, sizeof(size));
         frame[sizeof(size)] = static_cast<uint8_t>(VAsioMsgKind::UdpPort);
         std::memcpy(frame.data() + sizeof(size) + sizeof(VAsioMsgKind), &port, sizeof(port));
-        EnqueueSendItem(MakeSendItem(std::move(frame)));
+        _stream->Send(TransportMessage::FromBlob(std::move(frame)), MessageAggregationKind::Other);
         ConnectUdp();
     }
 }
@@ -145,12 +146,12 @@ void VAsioPeer::SetInfo(VAsioPeerInfo peerInfo)
 
 auto VAsioPeer::GetRemoteAddress() const -> std::string
 {
-    return _socket->GetRemoteEndpoint();
+    return _stream->GetRemoteAddress();
 }
 
 auto VAsioPeer::GetLocalAddress() const -> std::string
 {
-    return _socket->GetLocalEndpoint();
+    return _stream->GetLocalAddress();
 }
 
 void VAsioPeer::SetSimulationName(const std::string& simulationName)
@@ -171,7 +172,8 @@ void VAsioPeer::SendSilKitMsg(SerializedMessage buffer)
     _peerMetrics->TxBytes(buffer.GetStorageSize());
     _peerMetrics->TxPacket();
 
-    TransportFor(buffer.IsDatagramPayloadMessage()).Send(MakeSendItem(buffer.ReleaseStorage()), aggregationKind);
+    auto& transport = TransportFor(buffer.IsDatagramPayloadMessage());
+    transport.Send(TransportMessage::FromBlob(buffer.ReleaseStorage()), aggregationKind);
 }
 
 void VAsioPeer::SendSilKitMsg(const SharedSerializedMessage& msg, EndpointId remoteIdx)
@@ -179,28 +181,8 @@ void VAsioPeer::SendSilKitMsg(const SharedSerializedMessage& msg, EndpointId rem
     _peerMetrics->TxBytes(msg.TotalSize());
     _peerMetrics->TxPacket();
 
-    SILKIT_ASSERT(msg.HeaderSize() <= SendItem::MaxHeaderSize);
-    SILKIT_ASSERT(msg.RemoteIndexOffset() + sizeof(EndpointId) <= msg.HeaderSize());
-
-    SendItem item;
-
-    if (msg.TotalSize() <= SendItem::MaxInlineSize)
-    {
-        // NB: one memcpy is cheaper than the reference count traffic and the split write.
-        item.inlineSize = msg.TotalSize();
-        std::memcpy(item.inlineData.data(), msg.Blob().data(), item.inlineSize);
-    }
-    else
-    {
-        item.inlineSize = msg.HeaderSize();
-        std::memcpy(item.inlineData.data(), msg.Header().data(), item.inlineSize);
-        item.sharedBody = msg.Body();
-    }
-
-    // NB: same encoding as MessageBuffer uses for an EndpointId.
-    std::memcpy(item.inlineData.data() + msg.RemoteIndexOffset(), &remoteIdx, sizeof(remoteIdx));
-
-    TransportFor(msg.IsDatagramPayloadMessage()).Send(std::move(item), msg.GetAggregationKind());
+    TransportFor(msg.IsDatagramPayloadMessage()).Send(TransportMessage::FromShared(msg, remoteIdx),
+                                                      msg.GetAggregationKind());
 }
 
 auto VAsioPeer::TransportFor(bool isPayload) -> IDataTransport&
@@ -209,171 +191,7 @@ auto VAsioPeer::TransportFor(bool isPayload) -> IDataTransport&
     {
         return *_udp;
     }
-    return *this;
-}
-
-void VAsioPeer::Send(TransportMessage&& item, MessageAggregationKind aggregationKind)
-{
-    if (_useAggregation && aggregationKind == MessageAggregationKind::UserDataMessage)
-    {
-        Aggregate(item);
-    }
-    else if (_useAggregation && aggregationKind == MessageAggregationKind::FlushAggregationMessage)
-    {
-        Aggregate(item); // don't forget to send (current) time sync message
-        Flush();
-    }
-    else
-    {
-        // NB: must not overtake the aggregated messages sent before it
-        if (_useAggregation && !_aggregatedMessages.empty())
-        {
-            Flush();
-        }
-        EnqueueSendItem(std::move(item));
-    }
-}
-
-auto VAsioPeer::MakeSendItem(std::vector<uint8_t> blob) -> SendItem
-{
-    SendItem item;
-
-    if (blob.size() <= SendItem::MaxInlineSize)
-    {
-        item.inlineSize = blob.size();
-        std::memcpy(item.inlineData.data(), blob.data(), item.inlineSize);
-        RecycleSerializationBuffer(std::move(blob));
-    }
-    else
-    {
-        // NB: nothing shares these bytes, so a SharedSpan would only add an allocation.
-        item.ownedBody = std::move(blob);
-    }
-
-    return item;
-}
-
-void VAsioPeer::EnqueueSendItem(SendItem item)
-{
-    // Prevent sending when shutting down
-    if (!_isShuttingDown && _socket != nullptr)
-    {
-        std::unique_lock<std::mutex> lock{_sendingQueueMutex};
-
-        _sendingQueue.emplace_back(std::move(item));
-
-        _peerMetrics->TxQueueSize(_sendingQueue.size());
-
-        lock.unlock();
-
-        _ioContext->Dispatch([this] { StartAsyncWrite(); });
-    }
-}
-
-void VAsioPeer::BuildCurrentSendingBuffers()
-{
-    _currentSendingBuffers.clear();
-
-    for (const auto& item : _currentSendItems)
-    {
-        if (item.inlineSize > 0)
-        {
-            _currentSendingBuffers.emplace_back(item.inlineData.data(), item.inlineSize);
-        }
-
-        if (!item.ownedBody.empty())
-        {
-            _currentSendingBuffers.emplace_back(item.ownedBody.data(), item.ownedBody.size());
-        }
-        else
-        {
-            const auto body = item.sharedBody.AsSpan();
-            if (!body.empty())
-            {
-                _currentSendingBuffers.emplace_back(body.data(), body.size());
-            }
-        }
-    }
-}
-
-void VAsioPeer::Aggregate(const SendItem& item)
-{
-    // start initial timer
-    // NB: resetting timer in every Aggregate() is costly
-    if (!_initialTimerStarted)
-    {
-        _flushTimer->AsyncWaitFor(_flushTimeout);
-        _initialTimerStarted = true;
-    }
-
-    if (item.inlineSize > 0)
-    {
-        _aggregatedMessages.insert(_aggregatedMessages.end(), item.inlineData.begin(),
-                                   item.inlineData.begin() + static_cast<std::ptrdiff_t>(item.inlineSize));
-    }
-
-    if (!item.ownedBody.empty())
-    {
-        _aggregatedMessages.insert(_aggregatedMessages.end(), item.ownedBody.begin(), item.ownedBody.end());
-    }
-    else
-    {
-        const auto body = item.sharedBody.AsSpan();
-        _aggregatedMessages.insert(_aggregatedMessages.end(), body.begin(), body.end());
-    }
-
-    // ensure that the aggregation buffer does not exceed a certain size
-    if (_aggregatedMessages.size() > _aggregationBufferThreshold)
-    {
-        _logger->MakeMessage(Services::Logging::Level::Debug, TopicOf(*this))
-            .SetMessage("VAsioPeer: Automated flush of aggregation buffer has been triggered, since the "
-                        "maximum buffer size of {}Byte has been exceeded.",
-                        _aggregationBufferThreshold)
-            .Dispatch();
-        Flush();
-    }
-}
-
-void VAsioPeer::Flush()
-{
-    decltype(_aggregatedMessages) blob;
-    blob.swap(_aggregatedMessages);
-    EnqueueSendItem(MakeSendItem(std::move(blob)));
-
-    // reset timer when flush is triggered
-    _flushTimer->AsyncWaitFor(_flushTimeout);
-}
-
-void VAsioPeer::StartAsyncWrite()
-{
-    if (_sending)
-        return;
-
-    std::unique_lock<std::mutex> lock{_sendingQueueMutex};
-    if (_sendingQueue.empty())
-    {
-        return;
-    }
-
-    _sending = true;
-
-    size_t size{0};
-    do
-    {
-        size += _sendingQueue.front().Size();
-        _currentSendItems.push_back(std::move(_sendingQueue.front()));
-        _sendingQueue.pop_front();
-    } while (!_sendingQueue.empty() && _currentSendItems.size() < MaxItemsPerWrite
-             && size + _sendingQueue.front().Size() <= MaxBytesPerWrite);
-    lock.unlock();
-
-    BuildCurrentSendingBuffers();
-    WriteSomeAsync();
-}
-
-void VAsioPeer::WriteSomeAsync()
-{
-    _socket->AsyncWriteSome(ConstBufferSequence{_currentSendingBuffers.data(), _currentSendingBuffers.size()});
+    return *_stream;
 }
 
 void VAsioPeer::Subscribe(VAsioMsgSubscriber subscriber)
@@ -387,186 +205,12 @@ void VAsioPeer::Subscribe(VAsioMsgSubscriber subscriber)
 
 void VAsioPeer::StartAsyncRead()
 {
-    _currentMsgSize = 0u;
-
-    ReadSomeAsync();
-}
-
-void VAsioPeer::ReadSomeAsync()
-{
-    SILKIT_ASSERT(_msgBuffer.Capacity() - _msgBuffer.Size() > 0);
-
-    _currentReceivingBuffers.clear();
-    _msgBuffer.GetWritingBuffers(_currentReceivingBuffers);
-
-    _socket->AsyncReadSome(MutableBufferSequence{_currentReceivingBuffers.data(), _currentReceivingBuffers.size()});
-}
-
-void VAsioPeer::DispatchBuffer()
-{
-    while(true) 
-    {
-        if (_currentMsgSize == 0)
-        {
-            if (_isShuttingDown)
-            {
-                break;
-            }
-            if (_msgBuffer.Size() >= sizeof(uint32_t))
-            {
-                std::array<uint8_t, sizeof(uint32_t)> msgSizeInBytes{};
-                if (!_msgBuffer.Peek(SilKit::Util::MakeSpan(msgSizeInBytes)))
-                {
-                    throw SilKitError("Reading message size from ring buffer failed.");
-                }
-                uint32_t msgSize{0};
-                std::memcpy(&msgSize, msgSizeInBytes.data(), sizeof(msgSize));
-                _currentMsgSize = msgSize;
-            }
-            else
-            {
-                // not enough data to even determine the message size...
-                // restart the async read operation
-                ReadSomeAsync();
-                break;
-            }
-        }
-
-        // validate the received size
-        if (_currentMsgSize == 0 || _currentMsgSize > 1024 * 1024 * 1024)
-        {
-            _logger->MakeMessage(Services::Logging::Level::Error, TopicOf(*this))
-                .SetMessage("Received invalid Message Size: {}", _currentMsgSize.load())
-                .Dispatch();
-            Shutdown();
-            break;
-        }
-
-
-        if (_msgBuffer.Size() < _currentMsgSize)
-        {
-            // Make the buffer large enough and wait until we have more data.
-            if (_msgBuffer.Capacity() < _currentMsgSize)
-            {
-                _msgBuffer.Reserve(_currentMsgSize);
-            }
-
-            ReadSomeAsync();
-            break;
-        }
-        else
-        {
-            // NB: linearised into a shared blob, so that deserialized payloads can alias it.
-            const size_t blobSize = _currentMsgSize;
-            auto currentMsg = _receiveBlobPool->Acquire(blobSize);
-
-            // NB: a pooled blob may be larger than this message, so read and view exactly the
-            //     message's bytes rather than the whole buffer.
-            if (!_msgBuffer.Read(SilKit::Util::Span<uint8_t>{currentMsg->data(), blobSize}))
-            {
-                throw SilKitError("Reading data from ring buffer failed.");
-            }
-            if (_enableUdp && !_remoteUdpPort && blobSize == sizeof(uint32_t) + sizeof(VAsioMsgKind) + sizeof(uint16_t)
-                && (*currentMsg)[sizeof(uint32_t)] == static_cast<uint8_t>(VAsioMsgKind::UdpPort))
-            {
-                std::memcpy(&_remoteUdpPort, currentMsg->data() + sizeof(uint32_t) + sizeof(VAsioMsgKind),
-                            sizeof(_remoteUdpPort));
-                ConnectUdp();
-                _currentMsgSize = 0u;
-                continue;
-            }
-            SerializedMessage message{SilKit::Util::SharedSpan<uint8_t>{std::move(currentMsg)}.Subspan(0, blobSize)};
-            message.SetProtocolVersion(GetProtocolVersion());
-
-            _peerMetrics->RxBytes(message.GetStorageSize());
-            _peerMetrics->RxPacket();
-
-            _listener->OnSocketData(this, message);
-
-            _currentMsgSize = 0u;
-        }
-    }
-}
-
-
-// IRawByteStreamListener
-
-
-void VAsioPeer::OnAsyncReadSomeDone(IRawByteStream& stream, size_t bytesTransferred)
-{
-    SILKIT_UNUSED_ARG(stream);
-    SILKIT_TRACE_METHOD_(_logger, "({}, {})", static_cast<const void*>(&stream), bytesTransferred);
-
-    _msgBuffer.AdvanceWPos(bytesTransferred);
-    DispatchBuffer();
-}
-
-
-void VAsioPeer::OnAsyncWriteSomeDone(IRawByteStream& stream, size_t bytesTransferred)
-{
-    SILKIT_UNUSED_ARG(stream);
-    SILKIT_TRACE_METHOD_(_logger, "({}, {})", static_cast<const void*>(&stream), bytesTransferred);
-
-    // Consume the transferred bytes across the buffer sequence: drop the buffers that were
-    // written in full and slice the prefix off a partially written one.
-    size_t remaining = bytesTransferred;
-    auto it = _currentSendingBuffers.begin();
-    while (it != _currentSendingBuffers.end() && remaining > 0)
-    {
-        if (remaining >= it->GetSize())
-        {
-            remaining -= it->GetSize();
-            ++it;
-        }
-        else
-        {
-            it->SliceOff(remaining);
-            remaining = 0;
-        }
-    }
-    _currentSendingBuffers.erase(_currentSendingBuffers.begin(), it);
-
-    if (!_currentSendingBuffers.empty())
-    {
-        WriteSomeAsync();
-        return;
-    }
-
-    // release the bodies as soon as they have been written
-    _currentSendItems.clear();
-    _sending = false;
-    StartAsyncWrite();
-}
-
-
-void VAsioPeer::OnShutdown(IRawByteStream& stream)
-{
-    SILKIT_UNUSED_ARG(stream);
-    SILKIT_TRACE_METHOD_(_logger, "({})", static_cast<const void*>(&stream));
-
-    _listener->OnPeerShutdown(this);
-}
-
-void VAsioPeer::OnTimerExpired(ITimer& timer)
-{
-    SILKIT_UNUSED_ARG(timer);
-    SILKIT_TRACE_METHOD_(_logger, "({})", static_cast<const void*>(&timer));
-
-    if (!_aggregatedMessages.empty())
-    {
-        _logger->MakeMessage(Services::Logging::Level::Warn, TopicOf(*this))
-            .SetMessage("VAsioPeer: Automated flush of aggregation buffer has been triggered, since the "
-                "maximum allowed time step duration of {}milliseconds has been exceeded. Consider switching off the "
-                "message aggregation via the config option 'EnableMessageAggregation'.",
-                _flushTimeout.count())
-            .Dispatch();
-        Flush();
-    }
+    _stream->StartAsyncRead();
 }
 
 void VAsioPeer::EnableAggregation()
 {
-    _useAggregation = true;
+    _stream->EnableAggregation();
 
     _logger->MakeMessage(Services::Logging::Level::Debug, TopicOf(*this))
         .SetMessage("VAsioPeer: Enable aggregation for peer {}", _info.participantName)

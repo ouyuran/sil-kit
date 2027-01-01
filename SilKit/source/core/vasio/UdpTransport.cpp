@@ -2,7 +2,7 @@
 //
 // SPDX-License-Identifier: MIT
 
-#include "core/vasio/IDataTransport.hpp"
+#include "core/vasio/IUdpTransport.hpp"
 #include "core/internal/MessageBuffer.hpp"
 #include "core/vasio/io/impl/AsioGenericRawByteStream.hpp"
 #include "services/logging/LoggerMessage.hpp"
@@ -16,9 +16,10 @@ namespace {
 class UdpTransport final : public IUdpTransport, public std::enable_shared_from_this<UdpTransport>
 {
 public:
-    UdpTransport(VSilKit::AsioGenericRawByteStream& stream, Services::Logging::ILoggerInternal& logger,
-                 DatagramHandler receive)
-        : _socket{stream.MakeUdpSocket(_address)}
+    UdpTransport(const VSilKit::AsioGenericRawByteStream::IpEndpoints& endpoints,
+                 Services::Logging::ILoggerInternal& logger, DatagramHandler receive)
+        : _address{endpoints.remote}
+        , _socket{endpoints.context, {endpoints.local, 0}}
         , _logger{logger}
         , _receive{std::move(receive)}
     {
@@ -104,11 +105,22 @@ private:
 
 } // namespace
 
-auto MakeUdpTransport(IRawByteStream& stream, Services::Logging::ILoggerInternal& logger, DatagramHandler receive)
-    -> std::shared_ptr<IUdpTransport>
+auto MakeUdpTransportFactory(IRawByteStream& stream, Services::Logging::ILoggerInternal& logger)
+    -> UdpTransportFactory
 {
-    auto& asioStream = dynamic_cast<VSilKit::AsioGenericRawByteStream&>(stream);
-    return std::make_shared<UdpTransport>(asioStream, logger, std::move(receive));
+    auto* asioStream = dynamic_cast<VSilKit::AsioGenericRawByteStream*>(&stream);
+    if (!asioStream)
+    {
+        return {};
+    }
+    const auto endpoints = asioStream->GetIpEndpoints();
+    if (!endpoints)
+    {
+        return {};
+    }
+    return [addresses = *endpoints, &logger](DatagramHandler receive) {
+        return std::make_shared<UdpTransport>(addresses, logger, std::move(receive));
+    };
 }
 
 } // namespace Core
