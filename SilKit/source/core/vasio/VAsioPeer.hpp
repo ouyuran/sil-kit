@@ -15,6 +15,7 @@
 #include "silkit/services/logging/ILogger.hpp"
 
 #include "core/vasio/IVAsioPeer.hpp"
+#include "core/vasio/IDataTransport.hpp"
 #include "core/internal/EndpointAddress.hpp"
 #include "core/internal/MessageBuffer.hpp"
 #include "core/vasio/RingBuffer.hpp"
@@ -35,6 +36,7 @@ class VAsioPeer
     : public IVAsioPeer
     , private IRawByteStreamListener
     , private ITimerListener
+    , private IDataTransport
 {
 public:
     // ----------------------------------------
@@ -95,24 +97,11 @@ public:
 private:
     // ----------------------------------------
     // Private Methods
-    //! \brief One queued write: inline bytes, followed by at most one of ownedBody or sharedBody.
-    struct SendItem
-    {
-        static constexpr size_t MaxHeaderSize{32};
+    using SendItem = TransportMessage;
 
-        //! Messages up to this size are inlined whole. Covers bus sized messages, CAN FD included.
-        static constexpr size_t MaxInlineSize{128};
-
-        //! Either the whole message, or just the network header when a body follows.
-        std::array<uint8_t, MaxInlineSize> inlineData{};
-        size_t inlineSize{0};
-
-        std::vector<uint8_t> ownedBody;
-        //! Shared with the other peers this message was sent to.
-        SilKit::Util::SharedSpan<uint8_t> sharedBody;
-
-        auto Size() const -> size_t;
-    };
+    auto TransportFor(bool isPayload) -> IDataTransport&;
+    // The existing stream carries control messages and is the default data transport.
+    void Send(TransportMessage&& item, MessageAggregationKind aggregationKind) override;
 
     void StartAsyncWrite();
     void WriteSomeAsync();
@@ -120,7 +109,6 @@ private:
     void DispatchBuffer();
     void EnqueueSendItem(SendItem item);
     static auto MakeSendItem(std::vector<uint8_t> blob) -> SendItem;
-    void DispatchSendItem(SendItem item, MessageAggregationKind aggregationKind);
     void BuildCurrentSendingBuffers();
     void Aggregate(const SendItem& item);
     void Flush();
@@ -140,8 +128,7 @@ private:
     IVAsioPeerListener* _listener{nullptr};
     IIoContext* _ioContext{nullptr};
     std::unique_ptr<IRawByteStream> _socket;
-    class UdpChannel;
-    std::shared_ptr<UdpChannel> _udp;
+    std::shared_ptr<IUdpTransport> _udp;
     bool _enableUdp;
     bool _reportedUdp{false};
     uint16_t _remoteUdpPort{0};

@@ -4,8 +4,6 @@
 
 #include "core/vasio/VAsioPeer.hpp"
 
-#include "core/vasio/io/impl/AsioGenericRawByteStream.hpp"
-
 #include <array>
 #include <cstring>
 #include <iomanip>
@@ -34,84 +32,12 @@ using namespace std::chrono_literals;
 namespace SilKit {
 namespace Core {
 
-// A connected UDP socket filters datagrams by the IP and port of this peer.
-// The stream and the datagram socket run on the same IO thread.
-class VAsioPeer::UdpChannel : public std::enable_shared_from_this<UdpChannel>
-{
-public:
-    explicit UdpChannel(VSilKit::AsioGenericRawByteStream& stream)
-        : _socket{stream.MakeUdpSocket(_address)}
-    {
-    }
-
-    auto Port() const -> uint16_t
-    {
-        return _socket.local_endpoint().port();
-    }
-
-    void Connect(uint16_t port, VAsioPeer& peer)
-    {
-        _socket.connect({_address, port});
-        _socket.non_blocking(true);
-        _peer = &peer;
-        Read();
-    }
-
-    void Send(asio::const_buffer header, asio::const_buffer body = {})
-    {
-        // A single nonblocking send. Never queue, fragment or retry a lost packet.
-        const auto size = header.size() + body.size();
-        asio::error_code ec;
-        if (_peer && size <= 65507)
-        {
-            _socket.send(std::array<asio::const_buffer, 2>{header, body}, 0, ec);
-            if (!ec)
-            {
-                return;
-            }
-        }
-        if (_peer && !_warned)
-        {
-            _warned = true;
-            _peer->_logger->MakeMessage(Services::Logging::Level::Warn, TopicOf(*_peer))
-                .SetMessage("Dropped UDP message ({} bytes): {}", size, ec ? ec.message() : "datagram too large")
-                .Dispatch();
-        }
-    }
-
-private:
-    void Read()
-    {
-        // Only the buffer needs to survive cancellation when the peer is destroyed.
-        _socket.async_receive(asio::buffer(*_buffer),
-            [weak = weak_from_this(), buffer = _buffer](asio::error_code ec, size_t size) {
-                auto self = weak.lock();
-                if (!self || ec == asio::error::operation_aborted)
-                {
-                    return;
-                }
-                if (!ec)
-                {
-                    self->_peer->ReceiveDatagram({buffer->begin(), buffer->begin() + size});
-                }
-                self->Read();
-            });
-    }
-
-    asio::ip::address _address;
-    asio::ip::udp::socket _socket;
-    using Buffer = std::array<uint8_t, 65536>;
-    std::shared_ptr<Buffer> _buffer = std::make_shared<Buffer>();
-    VAsioPeer* _peer{nullptr};
-    bool _warned{false};
-};
-
 void VAsioPeer::ConnectUdp()
 {
     // The port frame may arrive before the participant announcement.
     if (_udp && _remoteUdpPort)
     {
-        _udp->Connect(_remoteUdpPort, *this);
+        _udp->Connect(_remoteUdpPort);
     }
 }
 
@@ -201,8 +127,9 @@ void VAsioPeer::SetInfo(VAsioPeerInfo peerInfo)
     if (_enableUdp && !_udp && VAsioCapabilities{_info.capabilities}.HasCapability(Capabilities::UdpData)
         && GetRemoteAddress().rfind("tcp://", 0) == 0)
     {
-        auto& stream = dynamic_cast<VSilKit::AsioGenericRawByteStream&>(*_socket);
-        _udp = std::make_shared<UdpChannel>(stream);
+        _udp = MakeUdpTransport(*_socket, *_logger, [this](std::vector<uint8_t> blob) {
+            ReceiveDatagram(std::move(blob));
+        });
         const auto port = _udp->Port();
         // A length-prefixed control frame, sent only to peers advertising udp-data-v1.
         const uint32_t size = sizeof(uint32_t) + sizeof(VAsioMsgKind) + sizeof(port);
@@ -244,14 +171,7 @@ void VAsioPeer::SendSilKitMsg(SerializedMessage buffer)
     _peerMetrics->TxBytes(buffer.GetStorageSize());
     _peerMetrics->TxPacket();
 
-    if (_udp && buffer.IsDatagramPayloadMessage())
-    {
-        auto blob = buffer.ReleaseStorage();
-        _udp->Send(asio::buffer(blob));
-        RecycleSerializationBuffer(std::move(blob));
-        return;
-    }
-    DispatchSendItem(MakeSendItem(buffer.ReleaseStorage()), aggregationKind);
+    TransportFor(buffer.IsDatagramPayloadMessage()).Send(MakeSendItem(buffer.ReleaseStorage()), aggregationKind);
 }
 
 void VAsioPeer::SendSilKitMsg(const SharedSerializedMessage& msg, EndpointId remoteIdx)
@@ -280,16 +200,19 @@ void VAsioPeer::SendSilKitMsg(const SharedSerializedMessage& msg, EndpointId rem
     // NB: same encoding as MessageBuffer uses for an EndpointId.
     std::memcpy(item.inlineData.data() + msg.RemoteIndexOffset(), &remoteIdx, sizeof(remoteIdx));
 
-    if (_udp && msg.IsDatagramPayloadMessage())
-    {
-        const auto body = item.sharedBody.AsSpan();
-        _udp->Send(asio::buffer(item.inlineData.data(), item.inlineSize), asio::buffer(body.data(), body.size()));
-        return;
-    }
-    DispatchSendItem(std::move(item), msg.GetAggregationKind());
+    TransportFor(msg.IsDatagramPayloadMessage()).Send(std::move(item), msg.GetAggregationKind());
 }
 
-void VAsioPeer::DispatchSendItem(SendItem item, MessageAggregationKind aggregationKind)
+auto VAsioPeer::TransportFor(bool isPayload) -> IDataTransport&
+{
+    if (isPayload && _udp)
+    {
+        return *_udp;
+    }
+    return *this;
+}
+
+void VAsioPeer::Send(TransportMessage&& item, MessageAggregationKind aggregationKind)
 {
     if (_useAggregation && aggregationKind == MessageAggregationKind::UserDataMessage)
     {
@@ -345,11 +268,6 @@ void VAsioPeer::EnqueueSendItem(SendItem item)
 
         _ioContext->Dispatch([this] { StartAsyncWrite(); });
     }
-}
-
-auto VAsioPeer::SendItem::Size() const -> size_t
-{
-    return inlineSize + ownedBody.size() + sharedBody.size();
 }
 
 void VAsioPeer::BuildCurrentSendingBuffers()

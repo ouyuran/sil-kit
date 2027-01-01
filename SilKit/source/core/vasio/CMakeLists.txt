@@ -29,6 +29,8 @@ add_library(O_SilKit_Core_VAsio OBJECT
 
     IVAsioPeer.hpp
 
+    IDataTransport.hpp
+    UdpTransport.cpp
     VAsioPeer.hpp
     VAsioPeer.cpp
     VAsioProxyPeer.hpp

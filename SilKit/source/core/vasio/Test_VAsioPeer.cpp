@@ -282,7 +282,7 @@ TEST(Test_VAsioPeer, udp_negotiates_both_directions_and_keeps_control_on_the_str
                 return;
             }
             const auto event = msg.Deserialize<WireDataMessageEvent>();
-            EXPECT_EQ(ToStdVector(event.data.AsSpan()), MakePayload(1500, 42));
+            EXPECT_EQ(ToStdVector(event.data.AsSpan()), MakePayload(msg.GetRemoteIndex() == 9 ? 3 : 1500, 42));
         }
         else
         {
@@ -296,9 +296,10 @@ TEST(Test_VAsioPeer, udp_negotiates_both_directions_and_keeps_control_on_the_str
     b->SendSilKitMsg(SharedSerializedMessage{MakeEvent(1500, 42), From}, 6);
     a->SendSilKitMsg(SerializedMessage{MakeEvent(65508, 1), From, 7});
     a->SendSilKitMsg(SerializedMessage{flexray, From, 8});
+    b->SendSilKitMsg(SharedSerializedMessage{MakeEvent(3, 42), From}, 9);
     b->SendSilKitMsg(SerializedMessage{VAsioMsgSubscriber{}});
     io->run_for(std::chrono::milliseconds{200});
-    EXPECT_THAT(datagrams, testing::UnorderedElementsAre(5, 6, 8));
+    EXPECT_THAT(datagrams, testing::UnorderedElementsAre(5, 6, 8, 9));
     EXPECT_TRUE(controlReceived);
 
     a->Shutdown();
